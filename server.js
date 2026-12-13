@@ -609,6 +609,17 @@ const server=http.createServer(async(req,res)=>{
       const result=computeResult(rows);
       // Owner sees only id + day of each response, never its answers, so they can hide spam.
       result.responses=rows.map((r,i)=>({id:r.id,n:i+1,day:new Date(r.created_at).toISOString().slice(0,10)}));
+      // Tier gate on the server: below the unlock thresholds the owner must not be able to
+      // read a single responder's answers from the API, whatever the UI shows.
+      if(result.tier==='locked'){
+        for(const k of ['signals','ranked','primary','secondary','tertiary','blindSpot'])result[k]=null;
+      }else if(result.tier==='first_signals'){
+        const p=result.primary;
+        for(const k of ['signals','ranked','secondary','tertiary','blindSpot'])result[k]=null;
+        result.primary=p?{signal:p.signal,label:p.label,label_tr:p.label_tr,icon:p.icon}:null;
+      }else if(result.tier==='emerging'){
+        for(const k of ['signals','ranked','secondary','tertiary','blindSpot'])result[k]=null;
+      }
       track('result_viewed',{profileId,userId:sess.userId,language:profile.language});
       // v4.2 P1: normalizeMode on result response
       return json(res,{profile:{name:profile.name,mode:normalizeMode(profile.mode),shareId:profile.share_id,slug:profile.slug},result});
