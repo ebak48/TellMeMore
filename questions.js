@@ -129,8 +129,8 @@ const SIGNALS = {
 //   emerging:       3-4 responses → Emerging signal shown
 //   unlocked:       5+ responses  → Full result unlocked
 const UNLOCK_THRESHOLDS = {
-  first_signals: 1,
-  emerging:      3,
+  first_signals: 3,   // panel round 1: never show any signal from 1-2 responses (a single answer would be readable)
+  emerging:      4,
   unlocked:      5
 };
 
@@ -218,6 +218,24 @@ function getQuestionsForMode() {
   return QUESTIONS; // all 7 questions work for both modes (LD-04)
 }
 
+// Per-signal range for one response: best, worst and average (all options equally likely).
+// Scores are measured as distance from the average, so a signal that simply appears in many
+// options cannot win by default (panel round 1: the old formula let 3 signals top ~90% of results).
+const SIGNAL_RANGE = (() => {
+  const r = {};
+  for (const k of Object.keys(SIGNALS)) r[k] = { max: 0, min: 0, avg: 0 };
+  for (const q of QUESTIONS) {
+    const w = q.weight || 1;
+    for (const k of Object.keys(r)) {
+      const vals = q.options.map(o => ((o.signals || {})[k] || 0) * w);
+      r[k].max += Math.max(...vals);
+      r[k].min += Math.min(...vals);
+      r[k].avg += vals.reduce((a, b) => a + b, 0) / vals.length;
+    }
+  }
+  return r;
+})();
+
 function computeResult(responseRows) {
   const keys = Object.keys(SIGNALS);
   const sums = {}; const cnts = {};
@@ -240,16 +258,23 @@ function computeResult(responseRows) {
     }
   }
 
+  const nValid = responseRows.length || 1;
   const normalized = {};
   for (const k of keys) {
-    normalized[k] = cnts[k] > 0
-      ? Math.max(-1, Math.min(1, sums[k] / (cnts[k] * 3)))
-      : null;
+    const { max, min, avg } = SIGNAL_RANGE[k];
+    const mean = sums[k] / nValid;
+    let v = null;
+    if (cnts[k] > 0) {
+      v = mean >= avg ? (max > avg ? (mean - avg) / (max - avg) : 0)
+                      : (avg > min ? -(avg - mean) / (avg - min) : 0);
+      v = Math.max(-1, Math.min(1, v));
+    }
+    normalized[k] = v;
   }
 
   const ranked = keys
     .filter(k => normalized[k] !== null)
-    .sort((a, b) => Math.abs(normalized[b]) - Math.abs(normalized[a]));
+    .sort((a, b) => normalized[b] - normalized[a]); // strongest above average first
 
   const n    = responseRows.length;
   const tier = getTier(n);
@@ -268,7 +293,7 @@ function computeResult(responseRows) {
     };
   }
 
-  const blindSpotKey = ranked.find(k => normalized[k] !== null && normalized[k] < -0.3);
+  const blindSpotKey = [...ranked].reverse().find(k => normalized[k] !== null && normalized[k] < -0.3);
 
   return {
     tier, responseCount: n,

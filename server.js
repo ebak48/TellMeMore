@@ -78,10 +78,11 @@ function rateLimit(key,max,windowMs){
 
 // ── SESSION ───────────────────────────────────────────────────────────────────
 function getSession(req){const c=req.headers.cookie||'';const m=c.match(/tmm_session=([a-f0-9]{64})/);return m?m[1]:null;}
+const SECURE_COOKIE = BASE_URL.startsWith('https://') ? '; Secure' : '';
 function setSessionCookie(res,t,days=30){
-  res.setHeader('Set-Cookie',`tmm_session=${t}; Path=/; Expires=${new Date(Date.now()+days*864e5).toUTCString()}; HttpOnly; SameSite=Lax`);
+  res.setHeader('Set-Cookie',`tmm_session=${t}; Path=/; Expires=${new Date(Date.now()+days*864e5).toUTCString()}; HttpOnly; SameSite=Lax${SECURE_COOKIE}`);
 }
-function clearCookie(res){res.setHeader('Set-Cookie','tmm_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax');}
+function clearCookie(res){res.setHeader('Set-Cookie',`tmm_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax${SECURE_COOKIE}`);}
 function validateSession(t){
   if(!t)return null;
   const r=db.prepare('SELECT user_id,profile_id FROM owner_sessions WHERE token=? AND expires_at>?').get(t,Date.now());
@@ -140,7 +141,7 @@ function ogMeta(title,desc,shareId=null){
 function renderSharePage(profile, responseCount) {
   const n = esc(profile.name);
   // SP-03: no mode label on public page
-  const countText = responseCount > 0
+  const countText = responseCount >= 3
     ? `<div class="count">${responseCount} person${responseCount===1?'':'s'} already answered</div>`
     : '';
   return `<!DOCTYPE html>
@@ -150,12 +151,10 @@ function renderSharePage(profile, responseCount) {
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 ${ogMeta(`${profile.name} wants to know how you really see them`,`Answer anonymously. Your name is never revealed. Takes 90 seconds.`,profile.share_id)}
 <title>${n} — TellMeMore</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&display=swap">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{--bg:#0f0f13;--s1:#16151e;--border:#2a2840;--accent:#7c6af5;--text:#e8e6f0;--muted:#7a78a0;--green:#4ade80}
-body{background:var(--bg);color:var(--text);font-family:'DM Mono',ui-monospace,monospace;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem}
+body{background:var(--bg);color:var(--text);font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem}
 .card{background:var(--s1);border:1px solid var(--border);border-radius:16px;padding:2.5rem 2rem;max-width:420px;width:100%;text-align:center}
 .av{width:72px;height:72px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:500;color:#fff;margin:0 auto 1.5rem}
 h1{font-size:1.2rem;font-weight:500;line-height:1.4;margin-bottom:.75rem}
@@ -175,9 +174,9 @@ footer{font-size:.7rem;color:var(--muted);margin-top:1.25rem}footer a{color:var(
   <p class="sub">A few short questions. Takes about 90 seconds.</p>
   ${countText}
   <div class="anon">&#x2714;&nbsp; Your answers are shown without your name.<br>We do not reveal who submitted them.</div>
-  <a class="btn-p" href="${esc(BASE_URL)}/r/${esc(profile.slug)}">Answer for ${n}</a>
+  <a class="btn-p" href="${esc(BASE_URL)}/r/${esc(profile.slug)}?go=1">Answer for ${n}</a>
   <a class="btn-s" href="${esc(BASE_URL)}/">Create your own profile &#x2192;</a>
-  <footer><a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></footer>
+  <footer>For people aged 18 and over &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></footer>
 </div>
 </body></html>`;
 }
@@ -190,30 +189,26 @@ function renderPrivacyPage(){
 <a class="back" href="/">&larr; Back</a>
 <h1>Privacy Policy</h1>
 <p>Last updated: ${new Date().toLocaleDateString('en-GB',{year:'numeric',month:'long',day:'numeric'})}</p>
+<h2>Who is responsible</h2>
+<p>TellMeMore is an early test run by its founder. Contact for any privacy request: <a href="mailto:privacy@tellmemore.app">privacy@tellmemore.app</a>. We answer within 30 days.</p>
 <h2>What we collect</h2>
 <ul>
-<li>Profile owner email (for account recovery only — not used for marketing)</li>
-<li>Profile name and selected mode (social / dating)</li>
-<li>Anonymous perception responses from responders</li>
-<li>Basic analytics events (page views, funnel steps) — no personal identifiers attached</li>
-<li>Hashed IP address for rate limiting (one-way hash, cannot be reversed)</li>
+<li>Profile owner: email (to send your login link), first name, chosen mode (social / dating), birth year (only to confirm you are 18 or over)</li>
+<li>Responders: your multiple-choice answers. No name, no email, no free text.</li>
+<li>Technical data: a random session ID, a salted hash of your IP address (for rate limiting and abuse prevention), browser user-agent, and usage events linked to the profile and session IDs</li>
 </ul>
-<h2>What we do not collect</h2>
-<ul>
-<li>Responder names, email addresses, or accounts</li>
-<li>Device fingerprints or advertising identifiers</li>
-<li>Any data from third-party advertising networks</li>
-</ul>
+<h2>Legal basis</h2>
+<p>Owners: to provide the service you asked for. Responders and technical data: our legitimate interest in running the service safely and preventing abuse.</p>
 <h2>Anonymity</h2>
-<p>Responder answers are aggregated. Profile owners see signal patterns across all responses — not individual responses linked to a name. Note: for legal compliance, hashed technical identifiers (session ID and hashed IP) are stored and may be accessed if required by law.</p>
-<h2>How we use your data</h2>
-<p>Your email is used only to send your magic access link. We do not send marketing email. Perception responses are used solely to generate your result — we do not sell, share, or use this data for advertising.</p>
-<h2>Data retention</h2>
-<p>Profile and response data is retained until you request deletion. Magic link tokens expire after 24 hours. Session cookies expire after 30 days.</p>
+<p>Owners see only patterns combined from at least 3 responses, never an individual answer or who gave it. The hashed IP and session ID are stored and could be disclosed if the law requires it. A hash is not a guarantee of anonymity.</p>
+<h2>Who processes data</h2>
+<p>Hosting: Railway. Email delivery: Resend (United States). Data may be stored or processed outside Turkey and the EU. We do not use advertising networks, external fonts or trackers, and we never sell data.</p>
+<h2>Retention</h2>
+<p>Test-phase data is deleted at the latest 90 days after the test ends. Login links expire after 24 hours; sessions after 30 days.</p>
 <h2>Age requirement</h2>
-<p>You must be at least 16 years old to create a profile or respond to questions.</p>
+<p>TellMeMore is for people aged 18 and over, both owners and responders.</p>
 <h2>Your rights</h2>
-<p>You may request full deletion of your profile and all associated responses at any time. Contact: <a href="mailto:privacy@tellmemore.app">privacy@tellmemore.app</a></p>
+<p>Owners can delete their profile and every response to it at any time from the results screen; this is permanent. Anyone, including a person a profile is about, can ask for access, correction or deletion at <a href="mailto:privacy@tellmemore.app">privacy@tellmemore.app</a>.</p>
 </body></html>`;
 }
 
@@ -224,9 +219,10 @@ function renderTermsPage(){
 </head><body>
 <a class="back" href="/">&larr; Back</a>
 <h1>Terms of Use</h1>
-<h2>Eligibility</h2><p>You must be at least 16 years old to create a profile or answer questions.</p>
+<h2>Eligibility</h2><p>You must be at least 18 years old to create a profile or answer questions.</p>
+<h2>Your own profile only</h2><p>Create a profile only about yourself. Profiles about another person will be removed. To report one, email privacy@tellmemore.app with the link.</p>
 <h2>Acceptable use</h2><p>Do not use TellMeMore to harass, target, or harm others. Profiles created to gather coordinated negative responses about a specific person violate these terms and will be removed.</p>
-<h2>Anonymity and responses</h2><p>Responses are submitted without identity. Profile owners see aggregated perception signals — not individual responses. We reserve the right to remove reported responses that violate these terms.</p>
+<h2>Anonymity and responses</h2><p>Responses are submitted without identity. Profile owners see aggregated signals from at least 3 responses, never individual answers. Owners can hide any response from their result.</p>
 <h2>No guaranteed accuracy</h2><p>Results represent the aggregated perception of respondents, not objective fact or psychological assessment. TellMeMore is not a clinical tool.</p>
 <h2>Data</h2><p>See our <a href="/privacy">Privacy Policy</a>.</p>
 </body></html>`;
@@ -305,7 +301,7 @@ ${m('Result views',rv)}
 ${m('Re-shares after result',shAR)}
 ${m('Total referrals tracked',refT)}
 ${m('Referral → new profile conversions',conv)}
-${m('Responder → creator rate',kEst)}
+${m('Referred profiles per referral (conversion, not K)',kEst)}
 </tbody></table>
 
 <h2>Top profiles by response count</h2>
@@ -344,10 +340,14 @@ async function parseBody(req){return readBody(req).then(b=>{try{return JSON.pars
 // SECURITY: the left-most X-Forwarded-For entry is set by the client and can be forged
 // to bypass rate limits. Use the entry added by our own proxy (right-most, after
 // TRUST_PROXY_HOPS-1 trusted hops). Default 1 hop = Railway edge.
-const TRUST_PROXY_HOPS = Math.max(1, parseInt(process.env.TRUST_PROXY_HOPS || '1', 10) || 1);
+// X-Forwarded-For is trusted only behind a known proxy: TRUST_PROXY_HOPS set, or on Railway.
+// Anywhere else the header is ignored, so a client cannot forge its own IP.
+const TRUST_PROXY_HOPS = parseInt(process.env.TRUST_PROXY_HOPS || (process.env.RAILWAY_ENVIRONMENT_NAME ? '1' : '0'), 10) || 0;
 function clientIp(req){
-  const xff=(req.headers['x-forwarded-for']||'').split(',').map(x=>x.trim()).filter(Boolean);
-  if(xff.length) return xff[Math.max(0, xff.length-TRUST_PROXY_HOPS)];
+  if(TRUST_PROXY_HOPS>0){
+    const xff=(req.headers['x-forwarded-for']||'').split(',').map(x=>x.trim()).filter(Boolean);
+    if(xff.length) return xff[Math.max(0, xff.length-TRUST_PROXY_HOPS)];
+  }
   return req.socket.remoteAddress||'';
 }
 function basicAuth(req){const h=req.headers.authorization||'';const d=Buffer.from(h.replace('Basic ',''),'base64').toString();const[,p]=d.split(':');return p;}
@@ -358,8 +358,9 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Frame-Options','DENY');
   res.setHeader('X-XSS-Protection','1; mode=block');
   res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
+  if(SECURE_COOKIE) res.setHeader('Strict-Transport-Security','max-age=31536000');
   res.setHeader('Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' fonts.googleapis.com; style-src 'self' 'unsafe-inline' fonts.googleapis.com fonts.gstatic.com; font-src fonts.gstatic.com; img-src 'self' data:; connect-src 'self'");
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'");
 
   const parsed  =new url.URL(req.url,'http://localhost');
   const pathname=parsed.pathname;
@@ -416,15 +417,41 @@ const server=http.createServer(async(req,res)=>{
       const mode =['friends','dating'].includes(body.mode)?body.mode:'friends';
       const lang =sanitize(body.language||'en',10);
       const email=sanitize(body.email||'',200).toLowerCase();
+      const birthYear=parseInt(body.birthYear,10);
+      const thisYear=new Date().getUTCFullYear();
       if(!name||name.length<2)return err(res,'Name is required (min 2 chars).');
       if(!email||!email.includes('@'))return err(res,'Valid email is required to recover your results.');
-      let user=db.prepare('SELECT * FROM users WHERE email=?').get(email);
-      if(!user){user={id:uid()};db.prepare('INSERT INTO users(id,email,created_at)VALUES(?,?,?)').run(user.id,email,Date.now());}
+      if(!birthYear||birthYear<1900||birthYear>thisYear)return err(res,'Please enter your birth year.');
+      if(thisYear-birthYear<18)return err(res,'TellMeMore is for people aged 18 and over.',403);
+      // SECURITY: an email that already exists is never attached to a new profile without proof
+      // of ownership (that let anyone hijack someone's account by typing their email).
+      // Instead the owner gets a login link, same reply as a new account would not leak existence.
+      const existing=db.prepare('SELECT id FROM users WHERE email=?').get(email);
+      if(existing){
+        const last=db.prepare('SELECT id FROM profiles WHERE user_id=? ORDER BY created_at DESC LIMIT 1').get(existing.id);
+        const t=tok();
+        db.prepare('UPDATE magic_tokens SET used=1 WHERE user_id=?').run(existing.id);
+        db.prepare('INSERT INTO magic_tokens(token,user_id,profile_id,expires_at,used)VALUES(?,?,?,?,0)').run(t,existing.id,last?.id||null,Date.now()+24*3600000);
+        sendMagicEmail(email,`${BASE_URL}/api/auth/verify?token=${t}`).catch(()=>{});
+        return json(res,{exists:true,error:'This email already has a profile. We sent you a login link.'},409);
+      }
+      const user={id:uid()};
+      db.prepare('INSERT INTO users(id,email,birth_year,created_at)VALUES(?,?,?,?)').run(user.id,email,birthYear,Date.now());
       const profileId=uid(); const slug=slugify(name); const sId=shareId(); const sessionTok=tok();
       db.prepare('INSERT INTO profiles(id,user_id,slug,share_id,name,mode,language,question_version,created_at)VALUES(?,?,?,?,?,?,?,?,?)').run(profileId,user.id,slug,sId,name,mode,lang,QUESTION_BANK_VERSION,Date.now());
       db.prepare('INSERT INTO owner_sessions(token,user_id,profile_id,expires_at)VALUES(?,?,?,?)').run(sessionTok,user.id,profileId,Date.now()+30*864e5);
       setSessionCookie(res,sessionTok);
       track('profile_created',{profileId,userId:user.id,language:lang});
+      // Referral attribution: if this browser tab answered someone else's profile, credit it.
+      const respSession=sanitize(body.sessionId||'',40);
+      if(respSession){
+        const answered=db.prepare('SELECT profile_id FROM responses WHERE session_id=? ORDER BY created_at DESC LIMIT 1').get(respSession);
+        if(answered&&answered.profile_id!==profileId){
+          const ref=db.prepare('SELECT share_id FROM profiles WHERE id=?').get(answered.profile_id);
+          db.prepare('INSERT INTO referrals(id,share_id,referrer_profile_id,responder_session,invited_profile_id,src,converted,created_at)VALUES(?,?,?,?,?,?,1,?)').run(uid(),ref?ref.share_id:'',answered.profile_id,respSession,profileId,'responder',Date.now());
+          track('own_profile_created_after_response',{profileId,sessionId:respSession});
+        }
+      }
       return json(res,{profileId,slug,shareId:sId,shareUrl:`${BASE_URL}/s/${sId}`,respondUrl:`${BASE_URL}/r/${slug}`,name,mode},201);
     }
 
@@ -467,10 +494,10 @@ const server=http.createServer(async(req,res)=>{
         const t=tok();
         db.prepare('INSERT INTO magic_tokens(token,user_id,profile_id,expires_at,used)VALUES(?,?,?,?,0)').run(t,user.id,profile?.id||null,Date.now()+24*3600000);
         const magicUrl=`${BASE_URL}/api/auth/verify?token=${t}`;
-        await sendMagicEmail(email,magicUrl);
+        sendMagicEmail(email,magicUrl).catch(()=>{}); // not awaited: equal response time either way
         track('return_requested',{userId:user.id});
       }
-      return json(res,{sent:true,magicUrl:null});
+      return json(res,{sent:true});
     }
 
     // ── API: AUTH/VERIFY ──────────────────────────────────────────────────────
@@ -484,6 +511,30 @@ const server=http.createServer(async(req,res)=>{
       db.prepare('INSERT INTO owner_sessions(token,user_id,profile_id,expires_at)VALUES(?,?,?,?)').run(sessionTok,row.user_id,row.profile_id,Date.now()+30*864e5);
       setSessionCookie(res,sessionTok);
       return redirect(res,`/r/results?verified=1`);
+    }
+
+    // ── API: DELETE MY DATA (owner, permanent) ─────────────────────────────────
+    if(method==='DELETE'&&pathname==='/api/me'){
+      const sess=validateSession(getSession(req));
+      if(!sess)return err(res,'Not authenticated.',401);
+      const pids=db.prepare('SELECT id FROM profiles WHERE user_id=?').all(sess.userId).map(r=>r.id);
+      db.exec('BEGIN');
+      try{
+        for(const pid of pids){
+          db.prepare('DELETE FROM reports WHERE response_id IN (SELECT id FROM responses WHERE profile_id=?)').run(pid);
+          db.prepare('DELETE FROM responses WHERE profile_id=?').run(pid);
+          db.prepare('DELETE FROM referrals WHERE referrer_profile_id=? OR invited_profile_id=?').run(pid,pid);
+          db.prepare('DELETE FROM analytics WHERE profile_id=?').run(pid);
+        }
+        db.prepare('DELETE FROM analytics WHERE user_id=?').run(sess.userId);
+        db.prepare('DELETE FROM owner_sessions WHERE user_id=?').run(sess.userId);
+        db.prepare('DELETE FROM magic_tokens WHERE user_id=?').run(sess.userId);
+        db.prepare('DELETE FROM profiles WHERE user_id=?').run(sess.userId);
+        db.prepare('DELETE FROM users WHERE id=?').run(sess.userId);
+        db.exec('COMMIT');
+      }catch(e){db.exec('ROLLBACK');throw e;}
+      clearCookie(res);
+      return json(res,{ok:true,deleted:true});
     }
 
     // ── API: LOGOUT ───────────────────────────────────────────────────────────
@@ -500,8 +551,10 @@ const server=http.createServer(async(req,res)=>{
       if(sess.profileId!==profileId)return err(res,'Forbidden.',403);
       const profile=db.prepare('SELECT * FROM profiles WHERE id=?').get(profileId);
       if(!profile)return err(res,'Profile not found.',404);
-      const rows=db.prepare('SELECT answers,created_at FROM responses WHERE profile_id=? AND hidden=0').all(profileId);
+      const rows=db.prepare('SELECT id,answers,created_at FROM responses WHERE profile_id=? AND hidden=0 ORDER BY created_at').all(profileId);
       const result=computeResult(rows);
+      // Owner sees only id + day of each response, never its answers, so they can hide spam.
+      result.responses=rows.map((r,i)=>({id:r.id,n:i+1,day:new Date(r.created_at).toISOString().slice(0,10)}));
       track('result_viewed',{profileId,userId:sess.userId,language:profile.language});
       // v4.2 P1: normalizeMode on result response
       return json(res,{profile:{name:profile.name,mode:normalizeMode(profile.mode),shareId:profile.share_id,slug:profile.slug},result});
@@ -533,16 +586,22 @@ const server=http.createServer(async(req,res)=>{
       if(answered<6)return err(res,'Please answer at least 6 questions.');
       // Per-profile rate limit: only applied after answers are validated as complete.
       if(!rateLimit(`resp:${hashIp(ip)}:${profileId}`,1,3600000))return err(res,'You have already responded to this profile recently.',429);
+      if(db.prepare('SELECT 1 FROM responses WHERE profile_id=? AND session_id=?').get(profileId,sessionId))return err(res,'You have already responded to this profile.',429);
+      const today=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND created_at>?').get(profileId,Date.now()-864e5).n;
+      if(today>=40)return err(res,'This profile has reached today\'s response limit.',429);
       // v4.2 P2: optional_note stored in DB column (Option B — deliberate persistence).
       // LD-03: never shown raw to owner. Internal only. Included in delete behavior.
-      const optNote=body.metadata&&typeof body.metadata==='object'?sanitize(String(body.metadata.optional_note||''),300):'';
+      const optNote=''; // free-text notes are no longer collected (panel round 1)
       const responseId=uid();
       db.prepare('INSERT INTO responses(id,profile_id,session_id,answers,ref_profile_id,src,ip_hash,hidden,reported,optional_note,created_at)VALUES(?,?,?,?,?,?,?,0,0,?,?)').run(responseId,profileId,sessionId,JSON.stringify(safe),refProfId||null,src||null,hashIp(ip),optNote||null,Date.now());
       if(refProfId){
         db.prepare('INSERT OR IGNORE INTO referrals(id,share_id,referrer_profile_id,responder_session,src,converted,created_at)VALUES(?,?,?,?,?,0,?)').run(uid(),profile.share_id,refProfId,sessionId,src||null,Date.now());
       }
       track('response_submitted',{profileId,sessionId,language:lang});
-      return json(res,{ok:true,responseId},201);
+      const count=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND hidden=0').get(profileId).n;
+      // The responder's own read, computed only from their own answers.
+      const own=computeResult([{answers:safe}]).primary;
+      return json(res,{ok:true,responseId,count,unlockAt:UNLOCK_THRESHOLDS.unlocked,yourRead:own?{label:own.label,label_tr:own.label_tr}:null},201);
     }
 
     // ── API: DELETE RESPONSE (owner) ──────────────────────────────────────────
@@ -558,12 +617,14 @@ const server=http.createServer(async(req,res)=>{
 
     // ── API: REPORT ───────────────────────────────────────────────────────────
     if(method==='POST'&&pathname==='/api/report'){
-      const body=await parseBody(req);
+      if(!rateLimit(`report:${hashIp(ip)}`,10,3600000))return err(res,'Too many requests.',429);
+      const body=await parseBody(req,4096);
       const responseId=sanitize(body.responseId||'',40);
       const reason    =sanitize(body.reason||'',300);
       const sessionId =sanitize(body.sessionId||'',40);
       const row=db.prepare('SELECT * FROM responses WHERE id=?').get(responseId);
       if(!row)return err(res,'Response not found.',404);
+      if(row.reported)return json(res,{ok:true});
       db.prepare('UPDATE responses SET reported=1 WHERE id=?').run(responseId);
       db.prepare('INSERT INTO reports(id,response_id,reporter_session,reason,resolved,created_at)VALUES(?,?,?,?,0,?)').run(uid(),responseId,sessionId||null,reason||null,Date.now());
       return json(res,{ok:true});
@@ -571,21 +632,18 @@ const server=http.createServer(async(req,res)=>{
 
     // ── API: TRACK ────────────────────────────────────────────────────────────
     if(method==='POST'&&pathname==='/api/track'){
-      const body=await parseBody(req);
+      if(!rateLimit(`track:${hashIp(ip)}`,200,3600000))return json(res,{ok:true});
+      const body=await parseBody(req,2048);
       const allowed=new Set(['profile_created','responder_started','question_answered','response_submitted','response_note','result_viewed','share_clicked','share_after_result','teaser_viewed','responder_converted','return_requested','result_unlocked','own_profile_created_after_response']);
       const event=sanitize(body.event||'',60);
       if(!allowed.has(event))return err(res,'Unknown event.');
-      track(event,{profileId:sanitize(body.profileId||'',40),sessionId:sanitize(body.sessionId||'',40),userId:sanitize(body.userId||'',40),language:sanitize(body.language||'',10),platform:sanitize(body.platform||'',100),metadata:body.metadata||null});
+      track(event,{profileId:sanitize(body.profileId||'',40),sessionId:sanitize(body.sessionId||'',40),userId:sanitize(body.userId||'',40),language:sanitize(body.language||'',10),platform:sanitize(body.platform||'',100),metadata:(body.metadata&&typeof body.metadata==='object'&&JSON.stringify(body.metadata).length<=512)?body.metadata:null});
       return json(res,{ok:true});
     }
 
     // ── API: REFERRAL CONVERT ─────────────────────────────────────────────────
+    // Retired: attribution now happens server-side in POST /api/profile (was unauthenticated and spoofable).
     if(method==='POST'&&pathname==='/api/referral/convert'){
-      const body=await parseBody(req);
-      const sessionId        =sanitize(body.sessionId||'',40);
-      const invitedProfileId =sanitize(body.invitedProfileId||'',40);
-      db.prepare('UPDATE referrals SET converted=1,invited_profile_id=? WHERE responder_session=? AND converted=0').run(invitedProfileId,sessionId);
-      track('own_profile_created_after_response',{profileId:invitedProfileId,sessionId});
       return json(res,{ok:true});
     }
 
@@ -624,7 +682,7 @@ const server=http.createServer(async(req,res)=>{
       const responseRows=db.prepare('SELECT answers FROM responses WHERE profile_id=? AND hidden=0 LIMIT 20').all(profile.id);
       const rCount=responseRows.length;
       let sigKey=null,sigLabel=null,sigLabelTr=null;
-      if(rCount>=1){
+      if(rCount>=UNLOCK_THRESHOLDS.first_signals){
         try{
           const result=computeResult(responseRows);
           if(result.primary){
@@ -638,7 +696,7 @@ const server=http.createServer(async(req,res)=>{
         name:profile.name, lang:profile.language||'en',
         mode:normalizeMode(profile.mode), // v4.2 P1: romance profiles render as dating
         signalKey:sigKey, signalLabel:sigLabel, signalLabelTr:sigLabelTr,
-        responseCount:rCount
+        responseCount:rCount<UNLOCK_THRESHOLDS.first_signals?0:rCount
       });
       res.writeHead(200,{'Content-Type':'image/svg+xml','Cache-Control':'public, max-age=300'});
       return res.end(svg);
@@ -659,7 +717,7 @@ server.listen(PORT,'0.0.0.0',()=>{
   console.log(`[TMM] Questions: ${require('./questions.js').coverageReport().total} (LD-06: should be 7) | Coverage: ${require('./questions.js').coverageReport().coverage}`);
   console.log(`[TMM] Question bank version: ${require('./questions.js').QUESTION_BANK_VERSION}`);
   console.log(`[TMM] Unlock thresholds: first_signals=${require('./questions.js').UNLOCK_THRESHOLDS.first_signals} / emerging=${require('./questions.js').UNLOCK_THRESHOLDS.emerging} / unlocked=${require('./questions.js').UNLOCK_THRESHOLDS.unlocked}`);
-  console.log(`[TMM] Email: ${process.env.RESEND_API_KEY?'RESEND configured':'Alpha mode \u2014 magic link in response'}`);
+  console.log(`[TMM] Email: ${process.env.RESEND_API_KEY?'RESEND configured':'No RESEND_API_KEY \u2014 login links go to this log only'}`);
   console.log(`[TMM] Admin: ${BASE_URL}/admin`);
 });
 

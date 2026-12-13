@@ -106,6 +106,12 @@ const MIGRATIONS = [
   // repairExistingSchema also adds this for existing DBs that skip this migration.
   { version:4, name:'responses_optional_note', up(db) {
     addColumn(db,'responses','optional_note','TEXT');
+  }},
+  // v5 (panel round 1): owner birth year for the 18+ gate; stop keeping free-text notes.
+  { version:5, name:'users_birth_year_drop_notes', up(db) {
+    addColumn(db,'users','birth_year','INTEGER');
+    db.exec('UPDATE responses SET optional_note=NULL');
+    safeCreateIndex(db,'idx_responses_session','responses','session_id');
   }}
 ];
 

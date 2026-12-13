@@ -5,8 +5,6 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#0f0f13">
 <title>TellMeMore — Perception Intelligence</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&display=swap">
 <style>
 /* ── RESET + ROOT ── */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -16,7 +14,7 @@
   --accent:#7c6af5;--accent2:#9b8cff;
   --text:#e8e6f0;--muted:#7a78a0;--dim:#4a4870;
   --green:#4ade80;--red:#f87171;--gold:#fbbf24;
-  --radius:12px;--font:'DM Mono',ui-monospace,monospace;
+  --radius:12px;--font:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
 }
 html{font-size:16px;-webkit-text-size-adjust:100%}
 body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;overflow-x:hidden}
@@ -173,14 +171,14 @@ const S = {
   questions:    [],          // 7 questions from server (LD-06)
   qIndex:       0,
   answers:      {},
-  optionalNote: '',          // LD-06: 1 optional short answer
+  birthYear:    '',
+  doneInfo:     null,        // { count, unlockAt, yourRead } after a response
   respondingTo: null,
   refProfileId: null,
   src:          null,
   result:       null,
   authChecked:  false,
   userId:       null,
-  magicUrl:     null,
   language:     detectLang()
 };
 
@@ -215,6 +213,7 @@ function boot() {
 
   const params = new URLSearchParams(location.search);
   if (params.get('auth') === 'expired') { S.screen = 'return_expired'; render(); return; }
+  if (params.get('from')) { trackEvent('create_from_response'); S.screen = 'create_mode'; render(); return; }
 
   checkSessionSilently(() => { S.screen = 'landing'; render(); });
 }
@@ -259,8 +258,8 @@ async function loadProfileForResponder(slug) {
   S.questions = data.questions || [];
   S.qIndex = 0;
   S.answers = {};
-  S.optionalNote = '';
-  S.screen = 'respond_intro'; render();
+  // Came from the share page's "Answer" button: they already saw who and why, skip the intro.
+  S.screen = params.get('go') ? 'respond_questions' : 'respond_intro'; render();
   trackEvent('responder_started', { profileId: data.profile.id });
 }
 
@@ -464,11 +463,15 @@ function renderCreateEmail() {
     <label class="input-label" for="inp-email">Email address</label>
     <input id="inp-email" class="input" type="email" placeholder="you@example.com" maxlength="200" autocomplete="email" value="${esc(S.email)}">
   </div>
+  <div class="input-group">
+    <label class="input-label" for="inp-birth">Birth year</label>
+    <input id="inp-birth" class="input" type="number" inputmode="numeric" placeholder="e.g. 1995" min="1900" max="2100" value="${esc(S.birthYear)}">
+  </div>
   <div class="anon-notice">
     <div class="anon-notice-icon">&#x2713;</div>
     <div class="anon-notice-text">Your responders never see your email. We only use it for account recovery.</div>
   </div>
-  <p class="small">You must be at least 16 years old to create a profile.</p>
+  <p class="small">TellMeMore is for people aged 18 and over. Create a profile only about yourself.</p>
   <button class="btn btn-primary" id="btn-email-next" data-action="email-next">Create my profile</button>
 </div>`;
 }
@@ -521,13 +524,7 @@ function renderReturnSent() {
 <div class="screen center" style="gap:1.25rem">
   <div class="badge badge-green">&#x2714; Link sent</div>
   <p class="h2">Check your inbox</p>
-  <p class="body">We sent a login link to <strong>${esc(S.email)}</strong>. Click it to return to your results.</p>
-  ${S.magicUrl ? `
-  <div class="card" style="gap:.5rem;display:flex;flex-direction:column">
-    <div class="label">Alpha mode &#x2014; copy this link manually</div>
-    <div class="magic-box">${esc(S.magicUrl)}</div>
-    <button class="btn btn-secondary" data-action="copy-magic">Copy link</button>
-  </div>` : ''}
+  <p class="body">If <strong>${esc(S.email)}</strong> has a profile, we sent it a login link. Click it to return to your results.</p>
   <p class="small" style="text-align:center">No email? Check spam, or try again.</p>
   <button class="btn btn-ghost" data-action="back-return">Try a different email</button>
 </div>`;
@@ -564,13 +561,13 @@ function renderRespondIntro() {
     ${qCount} questions &middot; about 90 seconds.<br>Be honest &#x2014; they only see patterns, not your individual answers.
   </p>
   <button class="btn btn-primary" data-action="start-questions">Start answering</button>
-  <a href="/" style="font-size:.78rem;color:var(--dim);text-decoration:none">Create your own profile &#x2192;</a>
+  <p class="small" style="text-align:center;color:var(--dim)">For people aged 18 and over.</p>
 </div>`;
 }
 
 function renderRespondQuestions() {
   const q = S.questions[S.qIndex];
-  if (!q) { showOptionalStep(); return '<div class="screen center"><div class="spinner"></div></div>'; }
+  if (!q) { showConfirmStep(); return '<div class="screen center"><div class="spinner"></div></div>'; }
   const pct = ((S.qIndex) / S.questions.length * 100).toFixed(0);
   const sel = S.answers[q.id];
 
@@ -597,42 +594,39 @@ function renderRespondQuestions() {
 </div>`;
 }
 
-// LD-06: Optional short-answer field after 7 structured questions
-// v4.2 P3: client-side guard — require 6/7 answered before allowing submission.
-// Server enforces the same rule independently.
+// Panel round 1: the free-text note is gone (it could not stay anonymous or moderated).
+// This screen only confirms and submits. Client guard: 6 of 7 answered; the server checks too.
 function renderRespondOptional() {
   const answeredCount = Object.keys(S.answers).length;
   const meetsThreshold = answeredCount >= 6;
   const missing = 6 - answeredCount;
   return `
-<div class="screen" style="padding-bottom:1.5rem">
-  <div>
-    <div class="progress-row" style="margin-bottom:.5rem">
-      <span class="small">Optional</span>
-      <span class="small">100%</span>
-    </div>
-    <div class="progress-bar"><div class="progress-fill" style="width:100%"></div></div>
-  </div>
-  <p class="h2">One more thing</p>
-  <p class="body">Is there anything you would want ${esc(S.respondingTo ? S.respondingTo.name : 'them')} to know? This is optional and anonymous.</p>
-  <textarea id="inp-optional" class="input" style="resize:none;height:120px;line-height:1.6" maxlength="300" placeholder="Optional — leave blank to skip...">${esc(S.optionalNote)}</textarea>
-  <p class="small" style="text-align:right" id="char-count">0 / 300</p>
+<div class="screen center" style="gap:1.25rem">
+  <p class="h2">Ready to send?</p>
+  <p class="body">${esc(S.respondingTo ? S.respondingTo.name : 'They')} only sees patterns from 3 or more people, never your single answers.</p>
   ${!meetsThreshold ? `<p class="small" style="color:var(--red);text-align:center">Please go back and answer ${missing} more question${missing!==1?'s':''}.</p>
   <button class="btn btn-secondary" data-action="go-back-questions">&#8592; Back to questions</button>` : `
-  <button class="btn btn-primary" data-action="submit-response">Submit answers</button>
-  <button class="btn btn-ghost" data-action="submit-response">Skip and submit</button>`}
+  <button class="btn btn-primary" data-action="submit-response">Send my answers</button>
+  <button class="btn btn-ghost" data-action="go-back-questions">&#8592; Change an answer</button>`}
 </div>`;
 }
 
 function renderRespondDone() {
+  const d = S.doneInfo || {};
+  const who = S.respondingTo ? esc(S.respondingTo.name) : 'They';
+  const left = d.unlockAt && d.count != null ? Math.max(0, d.unlockAt - d.count) : null;
   return `
-<div class="screen center" style="gap:1.5rem">
-  <div class="badge badge-green">&#x2714; Done</div>
-  <p class="h1">Thank you for<br>answering honestly.</p>
-  <p class="body">${S.respondingTo ? `${esc(S.respondingTo.name)} will see` : 'They will see'} your answers as part of their perception profile &#x2014; never linked to you.</p>
+<div class="screen center" style="gap:1.25rem">
+  <div class="badge badge-green">&#x2714; Sent</div>
+  ${d.yourRead ? `
+  <div class="result-card" style="text-align:center">
+    <div class="result-card-head">What you see in ${who}</div>
+    <div class="signal-teaser-name">${esc(d.yourRead.label)}</div>
+  </div>` : ''}
+  ${d.count != null ? `<p class="body" style="text-align:center">You are answer #${d.count} for ${who}.${left ? ` ${left} more until their full result opens.` : ''}</p>` : ''}
   <div class="card" style="text-align:center">
-    <p class="body" style="margin-bottom:1rem">Curious how people see you?</p>
-    <a href="/" class="btn btn-primary" style="text-decoration:none;display:block;padding:.875rem;border-radius:10px;text-align:center">Create my own profile &#x2192;</a>
+    <p class="body" style="margin-bottom:1rem">Now see what your friends say about you.</p>
+    <a href="/?from=1" class="btn btn-primary" style="text-decoration:none;display:block;padding:.875rem;border-radius:10px;text-align:center">Get my own reading &#x2192;</a>
   </div>
   <p class="small" style="text-align:center;color:var(--dim)">
     <a href="/privacy" style="color:var(--dim);text-decoration:none">Privacy policy</a>
@@ -708,7 +702,7 @@ function renderResults() {
     <p class="small">Share your link above to get your first result.</p>
   </div>` : ''}
 
-  <!-- Tier: first_signals — 1-2 responses — show primary signal name as teaser -->
+  <!-- Tier: first_signals — 3 responses — show primary signal name as teaser -->
   ${tier === 'first_signals' && r.primary ? `
   <div class="result-card">
     <div class="result-card-head">Something keeps showing up.</div>
@@ -763,6 +757,18 @@ function renderResults() {
   </div>` : ''}
   ` : ''}
 
+  ${(r.responses && r.responses.length) ? `
+  <div class="card">
+    <div class="label" style="margin-bottom:.5rem">Responses</div>
+    <p class="small" style="margin-bottom:.5rem;color:var(--muted)">Something look like spam? Hide it and it no longer counts. You never see anyone's answers.</p>
+    ${r.responses.map(x => `<div style="display:flex;justify-content:space-between;align-items:center;padding:.25rem 0">
+      <span class="small">#${x.n} &middot; ${esc(x.day)}</span>
+      <button class="btn-ghost" data-action="hide-response" data-rid="${esc(x.id)}" style="font-size:.72rem">Hide</button>
+    </div>`).join('')}
+  </div>` : ''}
+
+  <button class="btn-ghost" data-action="delete-account" style="font-size:.75rem;color:var(--red)">Delete my profile and all data</button>
+
   <p class="small" style="text-align:center;color:var(--dim)">
     <a href="/privacy" style="color:var(--dim);text-decoration:none">Privacy</a>
     &nbsp;&middot;&nbsp;
@@ -788,9 +794,9 @@ function renderSignalBar(score) {
 // LD-05: 3 unlock tiers (first_signals / emerging / unlocked)
 function renderUnlockTiers(responseCount) {
   const tiers = [
-    { n: 1, label: '1–2 responses — First Signals',   sub: 'Primary signal name revealed' },
-    { n: 3, label: '3–4 responses — Emerging Signal', sub: 'Primary signal fully revealed' },
-    { n: 5, label: '5+ responses — Unlocked',              sub: 'All signals + blind spot' }
+    { n: 3, label: '3 responses — First Signals',     sub: 'Primary signal name revealed' },
+    { n: 4, label: '4 responses — Emerging Signal',   sub: 'Primary signal fully revealed' },
+    { n: 5, label: '5+ responses — Unlocked',         sub: 'All signals + blind spot' }
   ];
   return tiers.map((t, i) => {
     const done = responseCount >= t.n;
@@ -834,15 +840,6 @@ function bindEvents() {
     el.addEventListener('click', () => selectOption(el.dataset.qid, el.dataset.option));
   });
 
-  // Optional textarea char count
-  const optInp = document.getElementById('inp-optional');
-  const charCount = document.getElementById('char-count');
-  if (optInp && charCount) {
-    optInp.addEventListener('input', () => {
-      S.optionalNote = optInp.value;
-      charCount.textContent = `${optInp.value.length} / 300`;
-    });
-  }
 }
 
 function handleClick(e) {
@@ -878,8 +875,21 @@ function handleClick(e) {
       handleSendMagic();
       break;
 
-    case 'copy-magic':
-      if (S.magicUrl) copyText(S.magicUrl).then(() => toast('Link copied!'));
+    case 'hide-response': {
+      const rid = el.dataset.rid;
+      if (!rid || !confirm('Hide this response? It will no longer count, and this cannot be undone.')) return;
+      apiFetch(`/api/responses/${encodeURIComponent(rid)}`, { method: 'DELETE' })
+        .then(() => { toast('Hidden.'); loadResults(); })
+        .catch(e => toast(e.message || 'Could not hide.'));
+      break;
+    }
+
+    case 'delete-account':
+      if (!confirm('Delete your profile and every response to it? This is permanent.')) return;
+      apiFetch('/api/me', { method: 'DELETE' }).then(() => {
+        S.userId = null; S.profileId = null; S.result = null;
+        toast('Deleted.'); S.screen = 'landing'; render();
+      }).catch(e => toast(e.message || 'Could not delete.'));
       break;
 
     case 'start-questions':
@@ -956,7 +966,7 @@ function selectOption(qid, optId) {
   }, 280);
 }
 
-function showOptionalStep() {
+function showConfirmStep() {
   S.screen = 'respond_optional'; render();
 }
 
@@ -965,6 +975,11 @@ async function handleCreateProfile() {
   const inp = document.getElementById('inp-email');
   const email = (inp ? inp.value : '').trim().toLowerCase();
   if (!email || !email.includes('@')) { toast('Please enter a valid email address.'); return; }
+  const by = document.getElementById('inp-birth');
+  S.birthYear = (by ? by.value : '').trim();
+  const y = parseInt(S.birthYear, 10), now = new Date().getFullYear();
+  if (!y || y < 1900 || y > now) { toast('Please enter your birth year.'); return; }
+  if (now - y < 18) { toast('TellMeMore is for people aged 18 and over.'); return; }
 
   const btn = document.getElementById('btn-email-next');
   if (btn) { btn.disabled = true; btn.textContent = 'Creating...'; }
@@ -973,21 +988,16 @@ async function handleCreateProfile() {
   try {
     const data = await apiFetch('/api/profile', {
       method: 'POST',
-      body: JSON.stringify({ name: S.name, mode: S.mode, email: S.email, language: S.language })
+      body: JSON.stringify({ name: S.name, mode: S.mode, email: S.email, birthYear: S.birthYear, language: S.language, sessionId: S.sessionId })
     });
     S.profileId  = data.profileId;
     S.slug       = data.slug;
     S.shareId    = data.shareId;
     S.shareUrl   = data.shareUrl;
     S.respondUrl = data.respondUrl;
-    if (S.refProfileId) {
-      apiFetch('/api/referral/convert', {
-        method: 'POST',
-        body: JSON.stringify({ sessionId: S.sessionId, invitedProfileId: data.profileId })
-      }).catch(() => {});
-    }
     S.screen = 'create_link'; render();
   } catch (e) {
+    if (/already has a profile/.test(e.message || '')) { S.screen = 'return_sent'; render(); return; }
     toast(e.message || 'Could not create profile. Try again.');
     if (btn) { btn.disabled = false; btn.textContent = 'Create my profile'; }
   }
@@ -1012,7 +1022,6 @@ async function handleSendMagic() {
       method: 'POST',
       body: JSON.stringify({ email })
     });
-    S.magicUrl = data.magicUrl || null;
     S.screen = 'return_sent'; render();
   } catch (e) {
     if (errEl) errEl.textContent = e.message || 'Could not send link. Try again.';
@@ -1023,13 +1032,8 @@ async function handleSendMagic() {
 async function submitResponse() {
   S.screen = 'loading'; render();
 
-  // LD-06: include optional note if provided
-  const metadata = S.optionalNote && S.optionalNote.trim()
-    ? { optional_note: S.optionalNote.trim().slice(0, 300) }
-    : null;
-
   try {
-    await apiFetch('/api/responses', {
+    const out = await apiFetch('/api/responses', {
       method: 'POST',
       body: JSON.stringify({
         profileId:    S.respondingTo.id,
@@ -1037,10 +1041,10 @@ async function submitResponse() {
         answers:      S.answers,
         refProfileId: S.refProfileId,
         src:          S.src,
-        language:     S.language,
-        metadata
+        language:     S.language
       })
     });
+    S.doneInfo = { count: out.count, unlockAt: out.unlockAt, yourRead: out.yourRead };
     S.screen = 'respond_done'; render();
   } catch (e) {
     toast(e.message || 'Could not submit. Please try again.');
