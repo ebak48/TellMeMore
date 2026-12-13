@@ -26,7 +26,7 @@ const {
 
 const PORT       = parseInt(process.env.PORT || '3000', 10);
 const BASE_URL   = (process.env.BASE_URL || 'https://tellmemore-production.up.railway.app').replace(/\/$/, '');
-const ADMIN_PASS = process.env.ADMIN_PASS || 'tmm-alpha-change-me';
+const ADMIN_PASS = process.env.ADMIN_PASS || null; // no default: /admin stays closed until ADMIN_PASS is set
 const APP_HTML   = path.join(__dirname, 'app.html');
 const IP_SALT    = process.env.IP_SALT || crypto.randomBytes(16).toString('hex');
 
@@ -341,7 +341,15 @@ function html(res,body,status=200){res.writeHead(status,{'Content-Type':'text/ht
 function redirect(res,loc){res.writeHead(302,{Location:loc});res.end();}
 async function readBody(req,max=65536){return new Promise((ok,fail)=>{const c=[];let s=0;req.on('data',d=>{s+=d.length;if(s>max)fail(new Error('too large'));else c.push(d);});req.on('end',()=>ok(Buffer.concat(c).toString('utf8')));req.on('error',fail);});}
 async function parseBody(req){return readBody(req).then(b=>{try{return JSON.parse(b);}catch{return{};}});}
-function clientIp(req){return(req.headers['x-forwarded-for']||req.socket.remoteAddress||'').split(',')[0].trim();}
+// SECURITY: the left-most X-Forwarded-For entry is set by the client and can be forged
+// to bypass rate limits. Use the entry added by our own proxy (right-most, after
+// TRUST_PROXY_HOPS-1 trusted hops). Default 1 hop = Railway edge.
+const TRUST_PROXY_HOPS = Math.max(1, parseInt(process.env.TRUST_PROXY_HOPS || '1', 10) || 1);
+function clientIp(req){
+  const xff=(req.headers['x-forwarded-for']||'').split(',').map(x=>x.trim()).filter(Boolean);
+  if(xff.length) return xff[Math.max(0, xff.length-TRUST_PROXY_HOPS)];
+  return req.socket.remoteAddress||'';
+}
 function basicAuth(req){const h=req.headers.authorization||'';const d=Buffer.from(h.replace('Basic ',''),'base64').toString();const[,p]=d.split(':');return p;}
 
 // ── SERVER ────────────────────────────────────────────────────────────────────
@@ -388,11 +396,11 @@ const server=http.createServer(async(req,res)=>{
 
     // ── ADMIN ─────────────────────────────────────────────────────────────────
     if(method==='GET'&&pathname==='/admin'){
-      if(basicAuth(req)!==ADMIN_PASS){res.writeHead(401,{'WWW-Authenticate':'Basic realm="TellMeMore Admin"'});return res.end('Unauthorized');}
+      if(!ADMIN_PASS||basicAuth(req)!==ADMIN_PASS){res.writeHead(401,{'WWW-Authenticate':'Basic realm="TellMeMore Admin"'});return res.end('Unauthorized');}
       return html(res,renderAdminPage());
     }
     if(method==='GET'&&pathname==='/admin/credibility'){
-      if(basicAuth(req)!==ADMIN_PASS){res.writeHead(401,{'WWW-Authenticate':'Basic realm="TellMeMore Admin"'});return res.end('Unauthorized');}
+      if(!ADMIN_PASS||basicAuth(req)!==ADMIN_PASS){res.writeHead(401,{'WWW-Authenticate':'Basic realm="TellMeMore Admin"'});return res.end('Unauthorized');}
       const r=credibilityTest();
       const cv=coverageReport();
       return json(res,{coverageReport:cv,credibilityTest:r});
@@ -447,16 +455,22 @@ const server=http.createServer(async(req,res)=>{
       const body=await parseBody(req);
       const email=sanitize(body.email||'',200).toLowerCase();
       if(!email||!email.includes('@'))return err(res,'Valid email required.');
+      if(!rateLimit(`auth-email:${email}`,3,3600000))return err(res,'Too many requests. Try again later.',429);
+      // SECURITY: the magic link is NEVER returned in the HTTP response (that let anyone
+      // who knew an owner's email open their results). It goes by email only; without
+      // RESEND_API_KEY it is written to the server log for the operator.
+      // The reply is the same whether or not the email exists (no account enumeration).
       const user=db.prepare('SELECT * FROM users WHERE email=?').get(email);
-      if(!user)return json(res,{sent:false,message:'No profile found with that email.'});
-      const profile=db.prepare('SELECT * FROM profiles WHERE user_id=? ORDER BY created_at DESC LIMIT 1').get(user.id);
-      db.prepare('UPDATE magic_tokens SET used=1 WHERE user_id=?').run(user.id);
-      const t=tok();
-      db.prepare('INSERT INTO magic_tokens(token,user_id,profile_id,expires_at,used)VALUES(?,?,?,?,0)').run(t,user.id,profile?.id||null,Date.now()+24*3600000);
-      const magicUrl=`${BASE_URL}/api/auth/verify?token=${t}`;
-      const emailSent=await sendMagicEmail(email,magicUrl);
-      track('return_requested',{userId:user.id});
-      return json(res,{sent:emailSent,magicUrl:process.env.RESEND_API_KEY?null:magicUrl});
+      if(user){
+        const profile=db.prepare('SELECT * FROM profiles WHERE user_id=? ORDER BY created_at DESC LIMIT 1').get(user.id);
+        db.prepare('UPDATE magic_tokens SET used=1 WHERE user_id=?').run(user.id);
+        const t=tok();
+        db.prepare('INSERT INTO magic_tokens(token,user_id,profile_id,expires_at,used)VALUES(?,?,?,?,0)').run(t,user.id,profile?.id||null,Date.now()+24*3600000);
+        const magicUrl=`${BASE_URL}/api/auth/verify?token=${t}`;
+        await sendMagicEmail(email,magicUrl);
+        track('return_requested',{userId:user.id});
+      }
+      return json(res,{sent:true,magicUrl:null});
     }
 
     // ── API: AUTH/VERIFY ──────────────────────────────────────────────────────
