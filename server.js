@@ -105,6 +105,37 @@ async function sendMagicEmail(email, magicUrl) {
   });
 }
 
+// Owner notification when a response milestone is reached. Fire-and-forget.
+const NOTIFY_AT = new Set([3,4,5,10,25,50]);
+function notifySig(userId){ return crypto.createHmac('sha256',IP_SALT).update('notify:'+userId).digest('hex').slice(0,24); }
+function sendEmail(to, subject, html){
+  if(!process.env.RESEND_API_KEY){ console.log(`[MAIL] → ${to}: ${subject}`); return Promise.resolve(false); }
+  const body=JSON.stringify({from:'TellMeMore <noreply@tellmemore.app>',to:[to],subject,html});
+  return new Promise(resolve=>{
+    const req=https.request({hostname:'api.resend.com',path:'/emails',method:'POST',
+      headers:{'Authorization':`Bearer ${process.env.RESEND_API_KEY}`,'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)}
+    },res=>{res.resume();res.on('end',()=>resolve(res.statusCode<300));});
+    req.on('error',()=>resolve(false));req.write(body);req.end();
+  });
+}
+function notifyOwner(profile, count){
+  if(!NOTIFY_AT.has(count)||!profile.user_id)return;
+  const u=db.prepare('SELECT id,email,notify FROM users WHERE id=?').get(profile.user_id);
+  if(!u||!u.email||u.notify===0)return;
+  const T=UNLOCK_THRESHOLDS;
+  const what = count===T.first_signals ? 'Your first signal is ready.'
+             : count===T.emerging      ? 'Your primary signal is now fully revealed.'
+             : count===T.unlocked      ? 'Your full result and blind spot are unlocked.'
+             : `${count} people have answered.`;
+  const off=`${BASE_URL}/api/notify/off?u=${encodeURIComponent(u.id)}&s=${notifySig(u.id)}`;
+  const html=`<div style="font-family:monospace;line-height:1.6">
+    <p>${count} people answered about you on TellMeMore. ${what}</p>
+    <p><a href="${BASE_URL}/r/results">See your results</a></p>
+    <p style="color:#888;font-size:12px">You get this at 3, 4, 5, 10, 25 and 50 answers. <a href="${off}">Stop these emails</a>.</p></div>`;
+  sendEmail(u.email,`${count} people answered about you`,html).catch(()=>{});
+  track('owner_notified',{profileId:profile.id,metadata:{count}});
+}
+
 // ── ANALYTICS ─────────────────────────────────────────────────────────────────
 function track(event,fields={}){
   try{
@@ -122,14 +153,27 @@ function track(event,fields={}){
 }
 
 // ── OG META ───────────────────────────────────────────────────────────────────
-function ogMeta(title,desc,shareId=null){
-  const img=shareId ? `${BASE_URL}/og/${encodeURIComponent(shareId)}.svg` : `${BASE_URL}/og-default.png`;
+// PNG preview images (WhatsApp, Instagram and iMessage do not show SVG).
+// Pre-rendered in og/: default, invite and one per signal. A profile shows its top signal
+// only from 3 responses, the same rule as the results screen.
+const OG_DIR = path.join(__dirname,'og');
+function ogImageFor(profile){
+  if(!profile)return `${BASE_URL}/og/default.png`;
+  const rows=db.prepare('SELECT answers FROM responses WHERE profile_id=? AND hidden=0').all(profile.id);
+  if(rows.length>=UNLOCK_THRESHOLDS.first_signals){
+    try{ const p=computeResult(rows).primary; if(p&&SIGNALS[p.signal]) return `${BASE_URL}/og/${p.signal}.png`; }catch(e){}
+  }
+  return `${BASE_URL}/og/invite.png`;
+}
+function ogMeta(title,desc,profile=null){
+  const img=ogImageFor(profile);
   return `<meta property="og:type" content="website">
   <meta property="og:title" content="${esc(title)}">
   <meta property="og:description" content="${esc(desc)}">
   <meta property="og:image" content="${img}">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
+  <meta property="og:image:type" content="image/png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${esc(title)}">
   <meta name="twitter:description" content="${esc(desc)}">
@@ -149,7 +193,7 @@ function renderSharePage(profile, responseCount) {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-${ogMeta(`${profile.name} wants to know how you really see them`,`Answer anonymously. Your name is never revealed. Takes 90 seconds.`,profile.share_id)}
+${ogMeta(`${profile.name} wants to know how you really see them`,`Answer anonymously. Your name is never revealed. Takes 90 seconds.`,profile)}
 <title>${n} — TellMeMore</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -197,6 +241,8 @@ function renderPrivacyPage(){
 <li>Responders: your multiple-choice answers. No name, no email, no free text.</li>
 <li>Technical data: a random session ID, a salted hash of your IP address (for rate limiting and abuse prevention), browser user-agent, and usage events linked to the profile and session IDs</li>
 </ul>
+<h2>Emails</h2>
+<p>We email owners only a login link when asked, and a short note when 3, 4, 5, 10, 25 or 50 people have answered. Every note has a link to stop them. No marketing email.</p>
 <h2>Legal basis</h2>
 <p>Owners: to provide the service you asked for. Responders and technical data: our legitimate interest in running the service safely and preventing abuse.</p>
 <h2>Anonymity</h2>
@@ -513,6 +559,14 @@ const server=http.createServer(async(req,res)=>{
       return redirect(res,`/r/results?verified=1`);
     }
 
+    // ── NOTIFICATION OPT-OUT (link in the email) ─────────────────────────────
+    if(method==='GET'&&pathname==='/api/notify/off'){
+      const u=sanitize(parsed.searchParams.get('u')||'',40), sg=sanitize(parsed.searchParams.get('s')||'',40);
+      const ok=u&&sg&&sg.length===24&&crypto.timingSafeEqual(Buffer.from(sg),Buffer.from(notifySig(u)));
+      if(ok)db.prepare('UPDATE users SET notify=0 WHERE id=?').run(u);
+      return html(res,`<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:monospace;background:#0f0f13;color:#e8e6f0;padding:2rem">${ok?'Done. You will not get these emails any more.':'This link is not valid.'}</body>`);
+    }
+
     // ── API: DELETE MY DATA (owner, permanent) ─────────────────────────────────
     if(method==='DELETE'&&pathname==='/api/me'){
       const sess=validateSession(getSession(req));
@@ -599,6 +653,7 @@ const server=http.createServer(async(req,res)=>{
       }
       track('response_submitted',{profileId,sessionId,language:lang});
       const count=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND hidden=0').get(profileId).n;
+      notifyOwner(profile,count);
       // The responder's own read, computed only from their own answers.
       const own=computeResult([{answers:safe}]).primary;
       return json(res,{ok:true,responseId,count,unlockAt:UNLOCK_THRESHOLDS.unlocked,yourRead:own?{label:own.label,label_tr:own.label_tr}:null},201);
@@ -634,7 +689,7 @@ const server=http.createServer(async(req,res)=>{
     if(method==='POST'&&pathname==='/api/track'){
       if(!rateLimit(`track:${hashIp(ip)}`,200,3600000))return json(res,{ok:true});
       const body=await parseBody(req,2048);
-      const allowed=new Set(['profile_created','responder_started','question_answered','response_submitted','response_note','result_viewed','share_clicked','share_after_result','teaser_viewed','responder_converted','return_requested','result_unlocked','own_profile_created_after_response']);
+      const allowed=new Set(['profile_created','responder_started','question_answered','response_submitted','response_note','result_viewed','share_clicked','share_after_result','teaser_viewed','responder_converted','return_requested','result_unlocked','create_from_response','story_card_created','story_card_shared']); // own_profile_created_after_response is now server-only
       const event=sanitize(body.event||'',60);
       if(!allowed.has(event))return err(res,'Unknown event.');
       track(event,{profileId:sanitize(body.profileId||'',40),sessionId:sanitize(body.sessionId||'',40),userId:sanitize(body.userId||'',40),language:sanitize(body.language||'',10),platform:sanitize(body.platform||'',100),metadata:(body.metadata&&typeof body.metadata==='object'&&JSON.stringify(body.metadata).length<=512)?body.metadata:null});
@@ -647,8 +702,22 @@ const server=http.createServer(async(req,res)=>{
       return json(res,{ok:true});
     }
 
-    // ── STATIC OG FALLBACK PNG (served as SVG) ────────────────────────────────
+    // ── PNG PREVIEW IMAGES ───────────────────────────────────────────────────
+    if(method==='GET'&&/^\/og\/[a-z_]+\.png$/.test(pathname)){
+      const name=pathname.slice(4,-4);
+      if(name!=='default'&&name!=='invite'&&!SIGNALS[name]){res.writeHead(404);return res.end('Not found');}
+      try{
+        const buf=fs.readFileSync(path.join(OG_DIR,name+'.png'));
+        res.writeHead(200,{'Content-Type':'image/png','Content-Length':buf.length,'Cache-Control':'public, max-age=86400'});
+        return res.end(buf);
+      }catch{res.writeHead(404);return res.end('Not found');}
+    }
     if(method==='GET'&&pathname==='/og-default.png'){
+      res.writeHead(301,{Location:'/og/default.png'});return res.end();
+    }
+
+    // ── OLD SVG FALLBACK (kept for old links) ────────────────────────────────
+    if(method==='GET'&&pathname==='/og-default.svg'){
       const fallback=`<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <defs>

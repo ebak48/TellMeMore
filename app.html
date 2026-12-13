@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#0f0f13">
 <title>TellMeMore — Perception Intelligence</title>
+<meta property="og:type" content="website">
+<meta property="og:title" content="TellMeMore — how do people really see you?">
+<meta property="og:description" content="Share a link. Friends answer anonymously in 90 seconds.">
+<meta property="og:image" content="/og/default.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <style>
 /* ── RESET + ROOT ── */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -693,6 +700,7 @@ function renderResults() {
       <button class="link-copy" id="btn-copy-results" data-action="copy-link">Copy</button>
     </div>
     <button class="btn btn-primary" data-action="share-link" style="margin-top:.75rem">&#x2197; Share for more responses</button>
+    ${r.primary && tier !== 'locked' ? `<button class="btn btn-secondary" data-action="story-card" style="margin-top:.5rem">Share as story image</button>` : ''}
   </div>
 
   <!-- Tier: locked — no responses yet -->
@@ -833,7 +841,16 @@ function bindEvents() {
   }
 
   document.querySelectorAll('[data-mode]').forEach(el => {
-    el.addEventListener('click', () => { S.mode = el.dataset.mode; render(); });
+    // One tap picks the mode and moves on (was: pick, then press Continue).
+    el.addEventListener('click', () => { S.mode = el.dataset.mode; S.screen = 'create_name'; render(); });
+  });
+
+  const enterMap = { 'inp-name': 'name-next', 'inp-email': 'email-next', 'inp-birth': 'email-next', 'inp-return-email': 'send-magic' };
+  Object.entries(enterMap).forEach(([id, action]) => {
+    const inp = document.getElementById(id);
+    if (inp) inp.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter') { ev.preventDefault(); const b = document.querySelector(`[data-action="${action}"]`); if (b) b.click(); }
+    });
   });
 
   document.querySelectorAll('[data-option]').forEach(el => {
@@ -873,6 +890,10 @@ function handleClick(e) {
 
     case 'send-magic':
       handleSendMagic();
+      break;
+
+    case 'story-card':
+      shareStoryCard();
       break;
 
     case 'hide-response': {
@@ -968,6 +989,62 @@ function selectOption(qid, optId) {
 
 function showConfirmStep() {
   S.screen = 'respond_optional'; render();
+}
+
+// ─── STORY CARD (1080x1920 image for Instagram / WhatsApp status) ────────────
+// Drawn on the phone with canvas: no server, no extra libraries. Shows only the
+// primary signal and the share link, never answers or who gave them.
+function drawStoryCard() {
+  const r = S.result; if (!r || !r.primary) return null;
+  const c = document.createElement('canvas'); c.width = 1080; c.height = 1920;
+  const g = c.getContext('2d');
+  const font = (w, px) => `${w} ${px}px -apple-system, 'Helvetica Neue', 'Segoe UI', Roboto, sans-serif`;
+  g.fillStyle = '#0c0b10'; g.fillRect(0, 0, 1080, 1920);
+  const glow = g.createRadialGradient(540, 300, 50, 540, 300, 1100);
+  glow.addColorStop(0, 'rgba(83,74,183,0.45)'); glow.addColorStop(1, 'rgba(12,11,16,0)');
+  g.fillStyle = glow; g.fillRect(0, 0, 1080, 1920);
+  g.textAlign = 'center';
+  g.fillStyle = '#7a78a0'; g.font = font(300, 40);
+  g.fillText('PEOPLE SEE ME AS', 540, 620);
+  const words = String(r.primary.label).toUpperCase().split(' ');
+  const lines = words.length > 1 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : words;
+  g.fillStyle = '#f0eeff';
+  let size = 150; g.font = font(200, size);
+  while (Math.max(...lines.map(l => g.measureText(l).width)) > 960 && size > 70) { size -= 6; g.font = font(200, size); }
+  lines.forEach((l, i) => g.fillText(l, 540, 820 + i * (size + 30)));
+  const n = r.responseCount;
+  g.fillStyle = '#7c6af5'; g.font = font(300, 38);
+  g.fillText(`${n} people \u00b7 anonymous`, 540, 820 + lines.length * (size + 30) + 60);
+  g.fillStyle = '#e8e6f0'; g.font = font(400, 52);
+  g.fillText('Do you agree?', 540, 1480);
+  g.fillStyle = '#7a78a0'; g.font = font(300, 36);
+  g.fillText('Answer anonymously at', 540, 1560);
+  g.fillStyle = '#9b8cff'; g.font = font(400, 38);
+  g.fillText((S.shareUrl || location.origin).replace(/^https?:\/\//, ''), 540, 1620);
+  g.fillStyle = '#4a4870'; g.font = font(400, 30);
+  g.fillText('TELL ME MORE', 540, 1840);
+  return c;
+}
+
+function shareStoryCard() {
+  const c = drawStoryCard(); if (!c) return;
+  trackEvent('story_card_created');
+  c.toBlob(async blob => {
+    if (!blob) { toast('Could not make the image.'); return; }
+    const file = new File([blob], 'tellmemore-story.png', { type: 'image/png' });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], text: S.shareUrl || '' });
+        trackEvent('story_card_shared');
+        return;
+      }
+    } catch (e) { if (e && e.name === 'AbortError') return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'tellmemore-story.png';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast('Image saved. Post it to your story with the link.');
+  }, 'image/png');
 }
 
 // ─── API ACTIONS ──────────────────────────────────────────────────────────────

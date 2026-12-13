@@ -112,6 +112,9 @@ const MIGRATIONS = [
     addColumn(db,'users','birth_year','INTEGER');
     db.exec('UPDATE responses SET optional_note=NULL');
     safeCreateIndex(db,'idx_responses_session','responses','session_id');
+  }},
+  { version:6, name:'users_notify', up(db) {
+    addColumn(db,'users','notify','INTEGER DEFAULT 1');
   }}
 ];
 
