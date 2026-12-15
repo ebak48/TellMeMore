@@ -281,6 +281,26 @@ function track(event,fields={}){
 // Pre-rendered in og/: default, invite and one per signal. A profile shows its top signal
 // only from 3 responses, the same rule as the results screen.
 const OG_DIR = path.join(__dirname,'og');
+// Icon set (public/, built by scripts/build-icons.py) and the optional story art (brand/).
+// path -> [file relative to the app dir, content type, cache seconds]. A missing file is a 404.
+const STATIC_FILES = {
+  '/favicon.svg':          ['public/favicon.svg','image/svg+xml',86400],
+  '/favicon-32.png':       ['public/favicon-32.png','image/png',86400],
+  '/favicon-16.png':       ['public/favicon-16.png','image/png',86400],
+  '/apple-touch-icon.png': ['public/apple-touch-icon.png','image/png',86400],
+  '/icon-192.png':         ['public/icon-192.png','image/png',86400],
+  '/icon-512.png':         ['public/icon-512.png','image/png',86400],
+  '/icon-maskable-512.png':['public/icon-maskable-512.png','image/png',86400],
+  '/site.webmanifest':     ['public/site.webmanifest','application/manifest+json',86400],
+  '/brand/story-bg.webp':  ['brand/story-bg.webp','image/webp',3600],
+  '/brand/story-bg.jpg':   ['brand/story-bg.jpg','image/jpeg',3600],
+};
+const ICON_TAGS = `<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">`;
+// The mark, 20px, for page headers (same geometry as public/favicon.svg, no background tile).
+const MARK_SVG = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" style="vertical-align:-4px"><path fill="#b9aeff" d="M9.4 9.4H1.6L9.4 1.6Z"/><path fill="#9b8cff" d="M10.6 9.4h7.8L10.6 1.6Z"/><path fill="#7c6af5" d="M9.4 10.6H1.6l7.8 7.8Z"/><path fill="#534ab7" d="M10.6 10.6h7.8l-7.8 7.8Z"/></svg>`;
 function ogImageFor(profile){
   if(!profile)return `${BASE_URL}/og/default.png`;
   const rows=roundRows(profile.id,curRound(profile));
@@ -326,6 +346,7 @@ function renderSharePage(profile, responseCount, src=null) {
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 ${ogMeta(`${profile.name} wants to know how you really see them`,`Answer anonymously. Your name is never revealed. Takes 90 seconds.`,profile)}
 <title>${n} — TellMeMore</title>
+${ICON_TAGS}
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{--bg:#0f0f13;--s1:#16151e;--border:#2a2840;--accent:#7c6af5;--text:#e8e6f0;--muted:#7a78a0;--green:#4ade80}
@@ -336,7 +357,7 @@ h1{font-size:1.2rem;font-weight:500;line-height:1.4;margin-bottom:.75rem}
 .sub{font-size:.85rem;color:var(--muted);margin-bottom:.5rem;line-height:1.6}
 .count{font-size:.75rem;color:var(--muted);margin:.5rem 0}
 .anon{font-size:.75rem;color:var(--green);border:1px solid #4ade8030;border-radius:6px;padding:.35rem .75rem;display:inline-block;margin:1rem 0 1.5rem;line-height:1.5}
-.btn-p{display:block;width:100%;padding:1rem;background:var(--accent);color:#fff;border:none;border-radius:10px;font-family:inherit;font-size:.95rem;font-weight:500;cursor:pointer;text-decoration:none;margin-bottom:.75rem}
+.btn-p{display:block;width:100%;padding:1rem;background:#6a57e0;color:#fff;border:none;border-radius:10px;font-family:inherit;font-size:.95rem;font-weight:500;cursor:pointer;text-decoration:none;margin-bottom:.75rem}
 .btn-s{display:block;width:100%;padding:.85rem;background:transparent;color:var(--muted);border:1px solid var(--border);border-radius:10px;font-family:inherit;font-size:.85rem;cursor:pointer;text-decoration:none}
 .btn-p:hover{opacity:.9}.btn-s:hover{border-color:var(--accent);color:var(--text)}
 .age{font-size:.75rem;color:var(--text);margin:.25rem 0 .75rem;line-height:1.5}
@@ -345,10 +366,12 @@ h1{font-size:1.2rem;font-weight:500;line-height:1.4;margin-bottom:.75rem}
 .opt:hover{border-color:var(--accent)}
 .plain{display:block;font-size:.8rem;color:var(--muted);margin:.75rem 0 .5rem}
 footer{font-size:.7rem;color:var(--muted);margin-top:1.25rem}footer a{color:var(--muted)}
+.brand{display:flex;align-items:center;justify-content:center;gap:8px;font-size:.95rem;font-weight:500;color:#9b8cff;letter-spacing:-.02em;margin-bottom:1.25rem}
 </style>
 </head>
 <body>
 <div class="card">
+  <div class="brand">${MARK_SVG}<span>TellMeMore</span></div>
   <div class="av">${esc(profile.name.charAt(0).toUpperCase())}</div>
   <h1>${n} wants to know<br>how you really see them</h1>
   <p class="sub">A few short questions. Takes about 90 seconds.</p>
@@ -367,6 +390,7 @@ footer{font-size:.7rem;color:var(--muted);margin-top:1.25rem}footer a{color:var(
 // ── PRIVACY PAGE ──────────────────────────────────────────────────────────────
 function renderPrivacyPage(){
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Privacy — TellMeMore</title>
+${ICON_TAGS}
 <style>body{background:#0f0f13;color:#e8e6f0;font-family:ui-monospace,monospace;max-width:680px;margin:0 auto;padding:3rem 1.5rem;line-height:1.8}h1{font-size:1.3rem;margin-bottom:.5rem}h2{font-size:.95rem;margin:2rem 0 .5rem;color:#7c6af5}p,li{font-size:.875rem;color:#b8b6d0}a{color:#7c6af5}.back{display:inline-block;margin-bottom:2rem;color:#7a78a0;font-size:.8rem;text-decoration:none}</style>
 </head><body>
 <a class="back" href="/">&larr; Back</a>
@@ -400,6 +424,7 @@ function renderPrivacyPage(){
 // ── TERMS PAGE ────────────────────────────────────────────────────────────────
 function renderTermsPage(){
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Terms — TellMeMore</title>
+${ICON_TAGS}
 <style>body{background:#0f0f13;color:#e8e6f0;font-family:ui-monospace,monospace;max-width:680px;margin:0 auto;padding:3rem 1.5rem;line-height:1.8}h1{font-size:1.3rem;margin-bottom:.5rem}h2{font-size:.95rem;margin:2rem 0 .5rem;color:#7c6af5}p,li{font-size:.875rem;color:#b8b6d0}a{color:#7c6af5}.back{display:inline-block;margin-bottom:2rem;color:#7a78a0;font-size:.8rem;text-decoration:none}</style>
 </head><body>
 <a class="back" href="/">&larr; Back</a>
@@ -1029,6 +1054,18 @@ const server=http.createServer(async(req,res)=>{
         res.writeHead(200,{'Content-Type':'image/png','Content-Length':buf.length,'Cache-Control':'public, max-age=86400'});
         return res.end(buf);
       }catch{res.writeHead(404);return res.end('Not found');}
+    }
+    // ── ICONS, MANIFEST, BRAND ART (fixed whitelist, no directory access) ────
+    if(method==='GET'&&Object.hasOwn(STATIC_FILES,pathname)){
+      const [file,type,maxAge]=STATIC_FILES[pathname];
+      try{
+        const buf=fs.readFileSync(path.join(__dirname,file));
+        res.writeHead(200,{'Content-Type':type,'Content-Length':buf.length,'Cache-Control':`public, max-age=${maxAge}`});
+        return res.end(buf);
+      }catch{res.writeHead(404);return res.end('Not found');}
+    }
+    if(method==='GET'&&pathname==='/favicon.ico'){
+      res.writeHead(301,{Location:'/favicon-32.png'});return res.end();
     }
     if(method==='GET'&&pathname==='/og-default.png'){
       res.writeHead(301,{Location:'/og/default.png'});return res.end();

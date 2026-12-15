@@ -4,7 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#0f0f13">
-<title>TellMeMore — Perception Intelligence</title>
+<title>TellMeMore — how do people really see you?</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
 <meta property="og:type" content="website">
 <meta property="og:title" content="TellMeMore — how do people really see you?">
 <meta property="og:description" content="Share a link. Friends answer anonymously in 90 seconds.">
@@ -19,7 +23,8 @@
   --bg:#0f0f13;--s1:#16151e;--s2:#1e1c2a;
   --border:#2a2840;--border2:#3d3a5a;
   --accent:#7c6af5;--accent2:#9b8cff;
-  --text:#e8e6f0;--muted:#7a78a0;--dim:#4a4870;
+  --text:#e8e6f0;--muted:#7a78a0;--dim:#75729b;
+  --btn:#6a57e0; /* primary button fill: white text 5.18:1 (accent stays for borders, glows, the mark) */
   --green:#4ade80;--red:#f87171;--gold:#fbbf24;
   --radius:12px;--font:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
 }
@@ -44,7 +49,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:1
 /* ── BUTTONS ── */
 .btn{width:100%;padding:.875rem;border:none;border-radius:10px;font-family:var(--font);font-size:.9375rem;font-weight:500;cursor:pointer;transition:opacity .15s,transform .1s;letter-spacing:.02em;-webkit-tap-highlight-color:transparent}
 .btn:active{transform:scale(.98)}
-.btn-primary{background:var(--accent);color:#fff}
+.btn-primary{background:var(--btn);color:#fff}
 .btn-primary:hover{opacity:.88}
 .btn-secondary{background:transparent;color:var(--muted);border:1px solid var(--border)}
 .btn-secondary:hover{border-color:var(--accent);color:var(--text)}
@@ -105,7 +110,8 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:1
 @keyframes spin{to{transform:rotate(360deg)}}
 
 /* ── LOGO MARK ── */
-.logomark{font-size:1.4rem;color:var(--accent);letter-spacing:-.02em;font-weight:500}
+.logomark{font-size:1.4rem;color:var(--accent2);letter-spacing:-.02em;font-weight:500;display:flex;align-items:center;gap:.5rem}
+.logomark svg{flex-shrink:0}
 
 /* ── MODE CHOICE ── */
 .mode-cards{display:grid;grid-template-columns:1fr 1fr;gap:.875rem}
@@ -119,7 +125,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:1
 /* ── SHARE LINK BOX ── */
 .link-box{display:flex;align-items:center;gap:.75rem;padding:.875rem 1rem;background:var(--s2);border:1px solid var(--border);border-radius:10px}
 .link-text{flex:1;font-size:.8rem;color:var(--muted);word-break:break-all;line-height:1.4}
-.link-copy{flex-shrink:0;padding:.5rem .875rem;background:var(--accent);color:#fff;border:none;border-radius:8px;font-family:var(--font);font-size:.75rem;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent}
+.link-copy{flex-shrink:0;padding:.5rem .875rem;background:var(--btn);color:#fff;border:none;border-radius:8px;font-family:var(--font);font-size:.75rem;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent}
 .link-copy.copied{background:var(--green);color:#000}
 
 /* ── RESULT CARD ── */
@@ -173,6 +179,9 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:1
 <div id="app"></div>
 
 <script>
+// The mark ("facet"): a rhombus cut by both diagonals, light from the upper left.
+// Same geometry as /favicon.svg; 20px for page headers.
+const MARK_SVG = '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path fill="#b9aeff" d="M9.4 9.4H1.6L9.4 1.6Z"/><path fill="#9b8cff" d="M10.6 9.4h7.8L10.6 1.6Z"/><path fill="#7c6af5" d="M9.4 10.6H1.6l7.8 7.8Z"/><path fill="#534ab7" d="M10.6 10.6h7.8l-7.8 7.8Z"/></svg>';
 // ─── STATE ────────────────────────────────────────────────────────────────────
 // LD-04: MVP modes are 'friends' and 'dating' only.
 const S = {
@@ -428,7 +437,7 @@ function renderLanding() {
   return `
 <div class="screen center" style="gap:2rem;padding-top:3rem">
   <div>
-    <div class="logomark" style="margin-bottom:.5rem">TellMeMore</div>
+    <div class="logomark" style="margin-bottom:.5rem">${MARK_SVG}TellMeMore</div>
     <div class="small">anonymous &#xB7; 7 taps &#xB7; 18+</div>
   </div>
   <div style="display:flex;flex-direction:column;gap:.75rem">
@@ -853,7 +862,7 @@ function renderResults() {
   return `
 <div class="screen">
   <div style="display:flex;align-items:center;justify-content:space-between">
-    <div class="logomark" style="font-size:1rem">TellMeMore</div>
+    <div class="logomark" style="font-size:1rem">${MARK_SVG}TellMeMore</div>
     <button class="btn-ghost" data-action="logout" style="font-size:.75rem">Sign out</button>
   </div>
 
