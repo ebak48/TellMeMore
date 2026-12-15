@@ -278,8 +278,7 @@ function track(event,fields={}){
 
 // ── OG META ───────────────────────────────────────────────────────────────────
 // PNG preview images (WhatsApp, Instagram and iMessage do not show SVG).
-// Pre-rendered in og/: default, invite and one per signal. A profile shows its top signal
-// only from 3 responses, the same rule as the results screen.
+// Pre-rendered in og/ (scripts/build-og.py): default, invite and one per signal.
 const OG_DIR = path.join(__dirname,'og');
 // Icon set (public/, built by scripts/build-icons.py) and the optional story art (brand/).
 // path -> [file relative to the app dir, content type, cache seconds]. A missing file is a 404.
@@ -301,12 +300,14 @@ const ICON_TAGS = `<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="/site.webmanifest">`;
 // The mark, 20px, for page headers (same geometry as public/favicon.svg, no background tile).
 const MARK_SVG = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" style="vertical-align:-4px"><path fill="#b9aeff" d="M9.4 9.4H1.6L9.4 1.6Z"/><path fill="#9b8cff" d="M10.6 9.4h7.8L10.6 1.6Z"/><path fill="#7c6af5" d="M9.4 10.6H1.6l7.8 7.8Z"/><path fill="#534ab7" d="M10.6 10.6h7.8l-7.8 7.8Z"/></svg>`;
+// Privacy: a profile link always previews the invite image, never the owner's signal.
+// Anyone can paste the link into a group chat; the preview must not publish the owner's
+// result without the owner choosing to. (The only record of a result story is the
+// client-sent, unauthenticated story_card_created event, logged at the tap and not at
+// posting, so it is not proof that the owner published anything.) The signal PNGs stay
+// on disk for a later opt-in.
 function ogImageFor(profile){
   if(!profile)return `${BASE_URL}/og/default.png`;
-  const rows=roundRows(profile.id,curRound(profile));
-  if(rows.length>=UNLOCK_THRESHOLDS.first_signals){
-    try{ const p=computeResult(rows).primary; if(p&&SIGNALS[p.signal]) return `${BASE_URL}/og/${p.signal}.png`; }catch(e){}
-  }
   return `${BASE_URL}/og/invite.png`;
 }
 function ogMeta(title,desc,profile=null){
@@ -1098,29 +1099,17 @@ const server=http.createServer(async(req,res)=>{
     }
 
     // ── DYNAMIC OG SVG CARD ──────────────────────────────────────────────────
-    // LD-05 + LD-08: OG states: invite(0) / emerging(1-4) / final(5+)
+    // Kept for old links. Always renders the invite state (privacy, see ogImageFor).
     if(method==='GET'&&pathname.startsWith('/og/')&&pathname.endsWith('.svg')){
       const sid=sanitize(pathname.slice(4,pathname.length-4),20);
       const profile=db.prepare('SELECT * FROM profiles WHERE share_id=?').get(sid);
       if(!profile){res.writeHead(404);return res.end('Not found');}
-      const responseRows=db.prepare('SELECT answers FROM responses WHERE profile_id=? AND round=? AND hidden=0 LIMIT 20').all(profile.id,curRound(profile));
-      const rCount=responseRows.length;
-      let sigKey=null,sigLabel=null,sigLabelTr=null;
-      if(rCount>=UNLOCK_THRESHOLDS.first_signals){
-        try{
-          const result=computeResult(responseRows);
-          if(result.primary){
-            sigKey=result.primary.signal;
-            sigLabel=SIGNALS[sigKey].label;
-            sigLabelTr=SIGNALS[sigKey].label_tr;
-          }
-        }catch(e){console.error('[OG]',e.message);}
-      }
+      // Privacy: same rule as ogImageFor, always the invite state (no signal, no count).
       const svg=generateOgCard({
         name:profile.name, lang:profile.language||'en',
         mode:normalizeMode(profile.mode), // v4.2 P1: romance profiles render as dating
-        signalKey:sigKey, signalLabel:sigLabel, signalLabelTr:sigLabelTr,
-        responseCount:rCount<UNLOCK_THRESHOLDS.first_signals?0:rCount
+        signalKey:null, signalLabel:null, signalLabelTr:null,
+        responseCount:0
       });
       res.writeHead(200,{'Content-Type':'image/svg+xml','Cache-Control':'public, max-age=300'});
       return res.end(svg);
