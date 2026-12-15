@@ -945,11 +945,10 @@ function renderResults() {
     ${renderSignalBar(r.tertiary.score)}
   </div>` : ''}
   ${r.blindSpot ? `
-  <div class="result-card" style="border-color:#f8717130">
-    <div class="result-card-head">Blind spot &#x2014; what you likely underestimate about your own impact</div>
-    <div class="label" style="color:var(--red);margin-bottom:.375rem">${esc(r.blindSpot.label)}</div>
+  <div class="result-card">
+    <div class="result-card-head">Blind spot: a strength you underplay</div>
+    <div class="label" style="color:var(--text);margin-bottom:.375rem">${esc(r.blindSpot.label)}</div>
     <div class="result-card-body">${esc(r.blindSpot.text)}</div>
-    ${renderSignalBar(r.blindSpot.score)}
   </div>` : ''}
   ` : ''}
 
@@ -973,16 +972,18 @@ function renderResults() {
 </div>`;
 }
 
+// Words instead of a percentage ("only 38%?" deflated a primary signal). The fill stays.
 function renderSignalBar(score) {
-  const pct = Math.round(Math.abs(score || 0) * 100);
-  const pos = (score || 0) >= 0;
+  const v = Math.max(0, score || 0);
+  const pct = Math.round(Math.min(1, v) * 100);
+  const word = v >= 0.6 ? 'Strong' : v >= 0.3 ? 'Clear' : 'Emerging';
   return `
 <div class="signal-row" style="margin-top:.75rem">
   <div class="signal-header">
-    <span class="signal-name">${pos ? '+' : '−'} ${pct}% signal strength</span>
+    <span class="signal-name">${word}</span>
   </div>
   <div class="signal-track">
-    <div class="signal-fill ${pos ? 'pos' : 'neg'}" style="width:${pct}%"></div>
+    <div class="signal-fill pos" style="width:${pct}%"></div>
   </div>
 </div>`;
 }

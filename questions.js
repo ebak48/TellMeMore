@@ -17,7 +17,6 @@ const SIGNALS = {
     lines_en:['QUIET','AUTHORITY'], lines_tr:['SESSİZ','OTORİTE'],
     short:'Authority',
     high_text:"You don't need to raise your voice. Your certainty speaks before you do — and people feel it.",
-    low_text:"Your direction isn't always clear to the people around you. The space where your authority could sit tends to get filled by someone else.",
     blind_spot:"People may wait for signals from you that you don't know you're withholding.",
     icon:'◆'
   },
@@ -26,7 +25,6 @@ const SIGNALS = {
     lines_en:['SOFT','POWER'], lines_tr:['YUMUŞAK','GÜÇ'],
     short:'Soft Power',
     high_text:"You change things without being obvious about it. You don't need force — you have something more durable.",
-    low_text:"The influence you could have in moments tends to go unused. Not from weakness, but from hesitation.",
     blind_spot:"Your restraint is often mistaken for disinterest by people who would respond to a clearer signal.",
     icon:'◈'
   },
@@ -35,7 +33,6 @@ const SIGNALS = {
     lines_en:['SOCIAL','GRAVITY'], lines_tr:['SOSYAL','AĞIRLIK'],
     short:'Gravity',
     high_text:"Rooms shift when you enter. Not because you demand it — because you generate it. That pull is not manufactured.",
-    low_text:"You move through social settings without leaving much of a trace. People enjoy your presence but don't always seek it.",
     blind_spot:"You underestimate how much you are noticed — including when you are absent.",
     icon:'◉'
   },
@@ -44,7 +41,6 @@ const SIGNALS = {
     lines_en:['CONTROLLED','FIRE'], lines_tr:['KONTROLLÜ','ATEŞ'],
     short:'Fire',
     high_text:"There is real intensity in you that almost never fully surfaces. People sense the heat without seeing the flame. That restraint is part of the power.",
-    low_text:"The intensity that could make you memorable tends to stay internal. What comes out is the surface, not the signal.",
     blind_spot:"People who sense what's underneath are drawn to it — you may not know how often this is happening.",
     icon:'◇'
   },
@@ -53,7 +49,6 @@ const SIGNALS = {
     lines_en:['EMOTIONAL','RADAR'], lines_tr:['DUYGUSAL','RADAR'],
     short:'Radar',
     high_text:"You read people before they read themselves. That depth of attunement is unusual — and people feel safe being read by you.",
-    low_text:"Emotional cues that would matter to the people around you tend to land without registering. It creates a gap they feel.",
     blind_spot:"Your accuracy at reading others is higher than you think — and it shapes how people behave around you.",
     icon:'○'
   },
@@ -62,7 +57,6 @@ const SIGNALS = {
     lines_en:['RARE','ENERGY'], lines_tr:['NADİR','ENERJİ'],
     short:'Energy',
     high_text:"Something about you stays with people after you leave. That quality is not easily explained or easily replicated. It is not performance.",
-    low_text:"Your presence does not leave a distinctive residue in most interactions. People experience you neutrally, which is its own signal.",
     blind_spot:"The quality that makes you memorable tends to come through in short, specific moments — you may not notice them.",
     icon:'✦'
   },
@@ -71,7 +65,6 @@ const SIGNALS = {
     lines_en:['PROTECTIVE','FORCE'], lines_tr:['KORUYUCU','GÜÇ'],
     short:'Protection',
     high_text:"People feel safe around you — not because you promise safety, but because you actually show up. That is a different thing entirely.",
-    low_text:"Your reliability is conditional in ways that are visible to the people close to you. They adjust their expectations accordingly.",
     blind_spot:"The protection you offer tends to come without announcement — people notice it most when it is absent.",
     icon:'△'
   },
@@ -80,7 +73,6 @@ const SIGNALS = {
     lines_en:['CALM','MAGNET'], lines_tr:['SESSİZ','MIKNATISK'],
     short:'Calm',
     high_text:"There is a quality to your presence that slows things down. People gravitate toward your steadiness — sometimes without knowing why.",
-    low_text:"Your calm does not radiate outward in a way others can feel. The steadiness is internal but not yet contagious.",
     blind_spot:"You are a reference point for others in ways you have probably never been told directly.",
     icon:'▽'
   },
@@ -89,7 +81,6 @@ const SIGNALS = {
     lines_en:['HARD','TO READ'], lines_tr:['OKUNMASI','ZOR'],
     short:'Mystery',
     high_text:"You are not easily decoded. That ambiguity is not a flaw — it creates a particular kind of fascination that is hard to manufacture.",
-    low_text:"You are fairly transparent in most contexts. What you feel tends to be visible. That is its own kind of trust signal.",
     blind_spot:"Your ambiguity creates more projection than you realize — people fill in the gaps with their own version of you.",
     icon:'◌'
   },
@@ -98,7 +89,6 @@ const SIGNALS = {
     lines_en:['DANGEROUS','CALM'], lines_tr:['TEHLİKELİ','SAKİNLİK'],
     short:'Calm',
     high_text:"Your stillness is not absence — it is contained intensity. The calm is real but it has weight. People sense what is underneath.",
-    low_text:"Under pressure, the stillness tends to break into visibility. Your inner state becomes readable in ways you may not intend.",
     blind_spot:"Your composed exterior in difficult moments is more remarkable than you treat it — others notice it intensely.",
     icon:'◐'
   },
@@ -107,7 +97,6 @@ const SIGNALS = {
     lines_en:['SELECTIVE','DEPTH'], lines_tr:['SEÇİCİ','DERİNLİK'],
     short:'Depth',
     high_text:"You don't offer yourself cheaply. Those who reach the real you are few — and they know what they have.",
-    low_text:"The depth is there but the access isn't restricted in a way others experience as meaningful. You open quickly and widely.",
     blind_spot:"The people who have earned your real attention often don't know how selective that access actually is.",
     icon:'◎'
   },
@@ -116,7 +105,6 @@ const SIGNALS = {
     lines_en:['RAW','WARMTH'], lines_tr:['GERÇEK','SICAKLIK'],
     short:'Warmth',
     high_text:"Your care is not a performance. It is visible, specific, and real. People feel genuinely seen around you — and that is rare.",
-    low_text:"The warmth is present internally but it doesn't always make it to the surface in a form others receive clearly.",
     blind_spot:"Your care lands harder than you know. Specific moments of warmth you have forgotten are ones others still hold.",
     icon:'✧'
   }
@@ -279,6 +267,9 @@ function computeResult(responseRows) {
   const n    = responseRows.length;
   const tier = getTier(n);
 
+  // Panel round 3: every card uses the signal's strength text. There is no "low" text any
+  // more (it read as a verdict on a person). The blind spot is the weakest signal, framed as
+  // a strength the person underplays (blind_spot text).
   function sig(k) {
     if (!k || normalized[k] === null) return null;
     const s = SIGNALS[k];
@@ -288,12 +279,14 @@ function computeResult(responseRows) {
       label: s.label, label_tr: s.label_tr,
       lines_en: s.lines_en, lines_tr: s.lines_tr,
       icon: s.icon,
-      text: score >= 0 ? s.high_text : s.low_text,
-      blind_spot: s.blind_spot
+      text: s.high_text
     };
   }
+  // Secondary and tertiary are shown only when friends see them above average.
+  const positive = k => { const x = sig(k); return x && x.score >= 0 ? x : null; };
 
   const blindSpotKey = [...ranked].reverse().find(k => normalized[k] !== null && normalized[k] < -0.3);
+  const blindSpot = tier === 'unlocked' && blindSpotKey ? { ...sig(blindSpotKey), text: SIGNALS[blindSpotKey].blind_spot } : null;
 
   return {
     tier, responseCount: n,
@@ -301,9 +294,9 @@ function computeResult(responseRows) {
     nextUnlock: getNextThreshold(tier),
     signals: normalized, ranked,
     primary:   sig(ranked[0]),
-    secondary: sig(ranked[1]),
-    tertiary:  sig(ranked[2]),
-    blindSpot: tier === 'unlocked' && blindSpotKey ? sig(blindSpotKey) : null
+    secondary: positive(ranked[1]),
+    tertiary:  positive(ranked[2]),
+    blindSpot
   };
 }
 
