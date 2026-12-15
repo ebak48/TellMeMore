@@ -21,6 +21,7 @@ const { generateOgCard } = require('./og_generator.js');
 const {
   computeResult, getQuestionsForMode, SIGNALS,
   UNLOCK_THRESHOLDS, QUESTION_BANK_VERSION,
+  BANKS, agreement, statement,
   coverageReport, credibilityTest
 } = require('./questions.js');
 
@@ -81,6 +82,45 @@ function validateAnswers(questions, raw){
   }
   if(answered<MIN_ANSWERS)return {error:'Please answer at least 6 questions.',safe,answered};
   return {safe,answered};
+}
+// Current bank first. A page opened before the v5 deploy still sends a complete v4 set:
+// accept that too, stored as given; computeResult scores it with the v4 bank (bankOf).
+function validateAnyBank(questions, raw){
+  const va=validateAnswers(questions, raw);
+  if(!va.error)return va;
+  const old=validateAnswers(BANKS.v4, raw);
+  return old.error?va:old;
+}
+
+// ── WHAT YOUR FRIENDS AGREE ON ───────────────────────────────────────────────
+// One snapshot per round: the first 5 visible answers of the round, taken once (when the 5th
+// arrives, or on the first results read for older profiles) and never recomputed in that
+// round. Hiding answers later therefore can't be used to learn one person's answers by
+// watching the card change; if one of the 5 is hidden, the card is withdrawn for the round.
+const AGREE_N = 5;
+function agreeSnapshot(profile){
+  const r=curRound(profile);
+  let snap=null; try{ snap=JSON.parse(profile.agree_snapshot||'null'); }catch{}
+  if(!snap||snap.round!==r){
+    const rows=db.prepare('SELECT id,answers FROM responses WHERE profile_id=? AND round=? AND hidden=0 ORDER BY created_at LIMIT ?').all(profile.id,r,AGREE_N);
+    if(rows.length<AGREE_N)return null;
+    snap={round:r,ids:rows.map(x=>x.id),items:agreement(rows).map(x=>({q:x.q,o:x.o}))};
+    db.prepare('UPDATE profiles SET agree_snapshot=? WHERE id=?').run(JSON.stringify(snap),profile.id);
+    profile.agree_snapshot=JSON.stringify(snap);
+  }
+  return snap;
+}
+function agreeFor(profile){
+  const snap=agreeSnapshot(profile); if(!snap)return null;
+  const ph=snap.ids.map(()=>'?').join(',');
+  const hiddenN=db.prepare(`SELECT COUNT(*) AS n FROM responses WHERE id IN (${ph}) AND hidden=1`).get(...snap.ids).n;
+  if(hiddenN>0)return {withdrawn:true,items:[]};
+  const items=[];
+  for(const it of snap.items){
+    const q=BANKS.v5.find(x=>x.id===it.q); const o=q&&q.options.find(x=>x.id===it.o);
+    if(q&&o)items.push({text:statement(q,o,profile.name)});
+  }
+  return {withdrawn:false,items};
 }
 // The owner's guess about themselves, as the same kind of read friends produce.
 // Computed only from the owner's own answers; never mixed with responses.
@@ -690,7 +730,7 @@ const server=http.createServer(async(req,res)=>{
       const profile=db.prepare('SELECT * FROM profiles WHERE share_id=?').get(sid);
       if(!profile)return html(res,'<body style="background:#0f0f13;color:#e8e6f0;font-family:monospace;padding:2rem">Profile not found.</body>',404);
       const rCount=roundCount(profile.id,curRound(profile));
-      const qsrc=parsed.searchParams.get('src'); const src=(qsrc==='story'||qsrc==='link')?qsrc:null; // whitelist
+      const qsrc=parsed.searchParams.get('src'); const src=(qsrc==='story'||qsrc==='link'||qsrc==='wa')?qsrc:null; // whitelist
       track('teaser_viewed',{profileId:profile.id,platform:sanitize(req.headers['user-agent']||'',100),metadata:src?{src}:null});
       return html(res,renderSharePage(profile,rCount,src));
     }
@@ -734,7 +774,7 @@ const server=http.createServer(async(req,res)=>{
       if(thisYear-birthYear<18)return err(res,'TellMeMore is for people aged 18 and over.',403);
       // Optional "guess yourself first" answers. Invalid or partial sets are ignored, not an error.
       let selfJson=null;
-      if(body.selfAnswers){ const va=validateAnswers(getQuestionsForMode(mode),body.selfAnswers); if(!va.error)selfJson=JSON.stringify(va.safe); }
+      if(body.selfAnswers){ const va=validateAnyBank(getQuestionsForMode(mode),body.selfAnswers); if(!va.error)selfJson=JSON.stringify(va.safe); }
       // SECURITY: an email that already exists is never attached to a new profile without proof
       // of ownership (that let anyone hijack someone's account by typing their email).
       // Instead the owner gets a login link, same reply as a new account would not leak existence.
@@ -879,7 +919,7 @@ const server=http.createServer(async(req,res)=>{
       if(!profile)return err(res,'Profile not found.',404);
       const n=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND round=?').get(profile.id,curRound(profile)).n; // current round; hidden rows count too: hiding must not re-open the guess
       if(n>=UNLOCK_THRESHOLDS.first_signals)return err(res,'Your guess is locked once friends\' answers start to show.',409);
-      const va=validateAnswers(getQuestionsForMode(profile.mode),body.answers||{});
+      const va=validateAnyBank(getQuestionsForMode(profile.mode),body.answers||{});
       if(va.error)return err(res,va.error);
       db.prepare('UPDATE profiles SET self_answers=? WHERE id=?').run(JSON.stringify(va.safe),profile.id);
       track('self_guess_saved',{profileId:profile.id,userId:sess.userId});
@@ -953,6 +993,8 @@ const server=http.createServer(async(req,res)=>{
       result.pastRounds=pastRoundsOf(profile).map(x=>({round:x.round,label:x.label,n:x.n}));
       result.roundEligibleAt=roundEligibleAt(profile);
       result.roundEligible=!!(result.roundEligibleAt&&rows.length>=UNLOCK_THRESHOLDS.unlocked&&Date.now()>=result.roundEligibleAt);
+      // What friends agree on: owner only, full-result tier only, from the round's fixed snapshot.
+      result.agree=result.tier==='unlocked'?agreeFor(profile):null;
       track('result_viewed',{profileId,userId:sess.userId,language:profile.language});
       // v4.2 P1: normalizeMode on result response
       return json(res,{profile:{name:profile.name,mode:normalizeMode(profile.mode),shareId:profile.share_id,slug:profile.slug},result});
@@ -975,7 +1017,7 @@ const server=http.createServer(async(req,res)=>{
       // v4.2 P3: Completed response requires min 6 of 7 structured answers.
       // IMPORTANT: answer validation MUST come before per-profile rate limit.
       // If rate limit fires first, a 5/7 attempt blocks legitimate retry for 1 hour.
-      const va=validateAnswers(getQuestionsForMode(profile.mode),body.answers||{});
+      const va=validateAnyBank(getQuestionsForMode(profile.mode),body.answers||{});
       if(va.error)return err(res,va.error);
       const safe=va.safe;
       // Per-profile rate limit: only applied after answers are validated as complete.
@@ -995,6 +1037,7 @@ const server=http.createServer(async(req,res)=>{
       }
       track('response_submitted',{profileId,sessionId,language:lang,metadata:src?{src}:null});
       const count=roundCount(profileId,round);
+      if(count>=AGREE_N)agreeSnapshot(db.prepare('SELECT * FROM profiles WHERE id=?').get(profileId));
       notifyOwner(profile,count);
       // The responder's own read, computed only from their own answers.
       const own=computeResult([{answers:safe}]).primary;
@@ -1033,7 +1076,7 @@ const server=http.createServer(async(req,res)=>{
     if(method==='POST'&&pathname==='/api/track'){
       if(!rateLimit(`track:${hashIp(ip)}`,200,3600000))return json(res,{ok:true});
       const body=await parseBody(req,2048);
-      const allowed=new Set(['responder_started','question_answered','response_note','share_clicked','share_after_result','teaser_viewed','responder_converted','return_requested','result_unlocked','create_from_response','story_card_created','story_card_shared','story_shared','story_overlay_shown','link_copied','self_guess_started','self_guess_skipped','your_turn_viewed','your_turn_submitted','create_form_viewed','create_submit_tapped']); // server-only: profile_created, response_submitted, result_viewed, own_profile_created_after_response
+      const allowed=new Set(['responder_started','question_answered','response_note','share_clicked','share_after_result','teaser_viewed','responder_converted','return_requested','result_unlocked','create_from_response','story_card_created','story_card_shared','story_shared','story_overlay_shown','link_copied','self_guess_started','self_guess_skipped','your_turn_viewed','your_turn_submitted','create_form_viewed','create_submit_tapped','whatsapp_clicked']); // server-only: profile_created, response_submitted, result_viewed, own_profile_created_after_response
       const event=sanitize(body.event||'',60);
       if(!allowed.has(event))return err(res,'Unknown event.');
       track(event,{profileId:sanitize(body.profileId||'',40),sessionId:sanitize(body.sessionId||'',40),userId:sanitize(body.userId||'',40),language:sanitize(body.language||'',10),platform:sanitize(body.platform||'',100),metadata:(body.metadata&&typeof body.metadata==='object'&&JSON.stringify(body.metadata).length<=512)?body.metadata:null});

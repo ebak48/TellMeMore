@@ -139,6 +139,13 @@ const MIGRATIONS = [
     addColumn(db,'profiles','round_nudged','INTEGER');
     addColumn(db,'responses','round','INTEGER DEFAULT 1');
     safeCreateIndex(db,'idx_responses_profile_round','responses','profile_id,round');
+  }},
+  // v10 (board 4): "what your friends agree on". JSON {round, ids:[5 response ids], items:[{q,o}]}
+  // taken once per round from the round's first 5 visible answers (server.js agreeSnapshot).
+  // Question bank v5 needs no migration: old answer sets keep their ids and are scored with
+  // the v4 bank (questions.js bankOf); nothing stored is rewritten.
+  { version:10, name:'profiles_agree_snapshot', up(db) {
+    addColumn(db,'profiles','agree_snapshot','TEXT');
   }}
 ];
 
