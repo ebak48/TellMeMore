@@ -131,7 +131,13 @@ async function sendMagicEmail(email, magicUrl) {
 const NOTIFY_AT = new Set([3,4,5,10,25,50]);
 function notifySig(userId){ return crypto.createHmac('sha256',IP_SALT).update('notify:'+userId).digest('hex').slice(0,24); }
 function sendEmail(to, subject, html){
-  if(!process.env.RESEND_API_KEY){ console.log(`[MAIL] → ${to}: ${subject}`); return Promise.resolve(false); }
+  if(!process.env.RESEND_API_KEY){
+    // Alpha mode: no email is sent. The operator reads the links (login links included) here.
+    console.log(`[MAIL] → ${to}: ${subject}`);
+    const links=[...String(html).matchAll(/href="([^"]+)"/g)].map(m=>m[1]);
+    if(links.length)console.log(`[MAIL-LINKS] → ${to} | ${subject} | ${links.join(' ')}`);
+    return Promise.resolve(false);
+  }
   const body=JSON.stringify({from:'TellMeMore <noreply@tellmemore.app>',to:[to],subject,html});
   return new Promise(resolve=>{
     const req=https.request({hostname:'api.resend.com',path:'/emails',method:'POST',
@@ -140,6 +146,26 @@ function sendEmail(to, subject, html){
     req.on('error',()=>resolve(false));req.write(body);req.end();
   });
 }
+// One-tap login link for emails we send. Single-use, expires after `hours`. Unlike a requested
+// magic link it does not cancel the owner's other open links (the welcome email and a later
+// notification can both work). Never returned by the API: it goes only into an email
+// (or the server log when RESEND_API_KEY is not set).
+function loginLink(userId, profileId, hours){
+  const t=tok();
+  db.prepare('INSERT INTO magic_tokens(token,user_id,profile_id,expires_at,used)VALUES(?,?,?,?,0)').run(t,userId,profileId||null,Date.now()+hours*3600000);
+  return `${BASE_URL}/api/auth/verify?token=${t}`;
+}
+function offLink(userId){ return `${BASE_URL}/api/notify/off?u=${encodeURIComponent(userId)}&s=${notifySig(userId)}`; }
+const MAIL_P='<p style="color:#888;font-size:12px">';
+function sendWelcome(user, email, profileId, shareUrl){
+  const html=`<div style="font-family:monospace;line-height:1.6">
+    <p>Friends answer here: <a href="${shareUrl}">${shareUrl}</a></p>
+    <p>Your results (tap to open, works for 72 hours): <a href="${loginLink(user.id,profileId,72)}">Open my results</a></p>
+    <p>We email you when 3, 4 and 5 friends have answered.</p>
+    ${MAIL_P}<a href="${offLink(user.id)}">Stop these emails</a>.</p></div>`;
+  sendEmail(email,'Your TellMeMore link',html).catch(()=>{});
+}
+
 function notifyOwner(profile, count){
   if(!NOTIFY_AT.has(count)||!profile.user_id)return;
   const u=db.prepare('SELECT id,email,notify FROM users WHERE id=?').get(profile.user_id);
@@ -149,14 +175,44 @@ function notifyOwner(profile, count){
              : count===T.emerging      ? 'Your primary signal is now fully revealed.'
              : count===T.unlocked      ? 'Your full result and blind spot are unlocked.'
              : `${count} people have answered.`;
-  const off=`${BASE_URL}/api/notify/off?u=${encodeURIComponent(u.id)}&s=${notifySig(u.id)}`;
+  const off=offLink(u.id);
   const html=`<div style="font-family:monospace;line-height:1.6">
     <p>${count} people answered about you on TellMeMore. ${what}</p>
-    <p><a href="${BASE_URL}/r/results">See your results</a></p>
+    <p><a href="${loginLink(u.id,profile.id,72)}">See your results</a> (tap to open, works for 72 hours)</p>
     <p style="color:#888;font-size:12px">You get this at 3, 4, 5, 10, 25 and 50 answers. <a href="${off}">Stop these emails</a>.</p></div>`;
   sendEmail(u.email,`${count} people answered about you`,html).catch(()=>{});
   track('owner_notified',{profileId:profile.id,metadata:{count}});
 }
+
+// "Your story expired" nudge. Instagram stories last 24 hours, so answers stop when the story
+// does. One email per profile, ever, 26–32 hours after it was created, if fewer than 3 people
+// have answered. profiles.nudged_at is claimed before sending, so a restart or a second
+// server never sends it twice. Respects the notification opt-out.
+const NUDGE_INTERVAL_MS = Math.max(100, parseInt(process.env.NUDGE_INTERVAL_MS || String(30*60e3), 10) || 30*60e3);
+function nudgeStuckProfiles(now=Date.now()){
+  if(!db)return 0;
+  let sent=0;
+  try{
+    const H=3600000;
+    const rows=db.prepare(`SELECT p.id,p.user_id,u.email FROM profiles p JOIN users u ON u.id=p.user_id
+      WHERE p.nudged_at IS NULL AND p.created_at<=? AND p.created_at>=? AND COALESCE(u.notify,1)<>0`).all(now-26*H,now-32*H);
+    for(const p of rows){
+      const n=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND hidden=0').get(p.id).n;
+      if(n>=UNLOCK_THRESHOLDS.first_signals||!p.email)continue;
+      if(db.prepare('UPDATE profiles SET nudged_at=? WHERE id=? AND nudged_at IS NULL').run(now,p.id).changes!==1)continue;
+      const left=UNLOCK_THRESHOLDS.first_signals-n;
+      const subject=n===0?'Your story expired. Post it again?':`${n} answered. ${left} more unlocks your first signal`;
+      const html=`<div style="font-family:monospace;line-height:1.6">
+    <p>Instagram stories last 24 hours, so answers stop when it expires. Post it again: <a href="${loginLink(p.user_id,p.id,72)}">Open my link</a></p>
+    ${MAIL_P}<a href="${offLink(p.user_id)}">Stop these emails</a>.</p></div>`;
+      sendEmail(p.email,subject,html).catch(()=>{});
+      track('owner_nudged',{profileId:p.id,metadata:{count:n}});
+      sent++;
+    }
+  }catch(e){console.error('[NUDGE]',e.message);}
+  return sent;
+}
+setInterval(()=>nudgeStuckProfiles(),NUDGE_INTERVAL_MS).unref();
 
 // ── ANALYTICS ─────────────────────────────────────────────────────────────────
 function track(event,fields={}){
@@ -264,7 +320,7 @@ function renderPrivacyPage(){
 <li>Technical data: a random session ID, a salted hash of your IP address (for rate limiting and abuse prevention), browser user-agent, and usage events linked to the profile and session IDs</li>
 </ul>
 <h2>Emails</h2>
-<p>We email owners only a login link when asked, and a short note when 3, 4, 5, 10, 25 or 50 people have answered. Every note has a link to stop them. No marketing email.</p>
+<p>We email owners: a welcome email with their share link and a login link when they create a profile; a login link when asked; a short note when 3, 4, 5, 10, 25 or 50 people have answered; and one reminder about a day after creating a profile if fewer than 3 people have answered. Every email after you sign up has a link to stop them. No marketing email.</p>
 <h2>Legal basis</h2>
 <p>Owners: to provide the service you asked for. Responders and technical data: our legitimate interest in running the service safely and preventing abuse.</p>
 <h2>Anonymity</h2>
@@ -272,7 +328,7 @@ function renderPrivacyPage(){
 <h2>Who processes data</h2>
 <p>Hosting: Railway. Email delivery: Resend (United States). Data may be stored or processed outside Turkey and the EU. We do not use advertising networks, external fonts or trackers, and we never sell data.</p>
 <h2>Retention</h2>
-<p>Test-phase data is deleted at the latest 90 days after the test ends. Login links expire after 24 hours; sessions after 30 days.</p>
+<p>Test-phase data is deleted at the latest 90 days after the test ends. Login links work once and expire after 24 hours (when requested) or 72 hours (in our emails); sessions after 30 days.</p>
 <h2>Age requirement</h2>
 <p>TellMeMore is for people aged 18 and over, both owners and responders.</p>
 <h2>Your rights</h2>
@@ -603,6 +659,7 @@ const server=http.createServer(async(req,res)=>{
       db.prepare('INSERT INTO profiles(id,user_id,slug,share_id,name,mode,language,question_version,self_answers,created_at)VALUES(?,?,?,?,?,?,?,?,?,?)').run(profileId,user.id,slug,sId,name,mode,lang,QUESTION_BANK_VERSION,selfJson,Date.now());
       db.prepare('INSERT INTO owner_sessions(token,user_id,profile_id,expires_at)VALUES(?,?,?,?)').run(sessionTok,user.id,profileId,Date.now()+30*864e5);
       setSessionCookie(res,sessionTok);
+      sendWelcome(user,email,profileId,`${BASE_URL}/s/${sId}`); // not awaited
       track('profile_created',{profileId,userId:user.id,language:lang});
       if(selfJson)track('self_guess_saved',{profileId,userId:user.id});
       // Referral attribution: if this browser tab answered someone else's profile, credit it.
@@ -947,3 +1004,4 @@ server.listen(PORT,'0.0.0.0',()=>{
 });
 
 module.exports=server;
+server.nudgeStuckProfiles=nudgeStuckProfiles; // for tests

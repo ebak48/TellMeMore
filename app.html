@@ -500,8 +500,8 @@ function renderCreateEmail() {
       <div class="step-dot active"></div>
     </div>
   </div>
-  <p class="h2">Where do we send your results link?</p>
-  <p class="body">Your email lets you return to your results from any device. We do not send marketing email.</p>
+  <p class="h2">Where should we tell you when friends answer?</p>
+  <p class="body">We email you when your first signal is ready. No marketing. Friends never see your email.</p>
   <div class="input-group">
     <label class="input-label" for="inp-email">Email address</label>
     <input id="inp-email" class="input" type="email" placeholder="you@example.com" maxlength="200" autocomplete="email" value="${esc(S.email)}">
@@ -674,7 +674,7 @@ function renderReturnExpired() {
   return `
 <div class="screen center" style="gap:1rem">
   <p class="h2">Link expired</p>
-  <p class="body">Magic links expire after 24 hours. Request a new one below.</p>
+  <p class="body">Login links work once and expire after 24 to 72 hours. Request a new one below.</p>
   <button class="btn btn-primary" data-action="go-return">Get a new link</button>
 </div>`;
 }

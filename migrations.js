@@ -121,6 +121,11 @@ const MIGRATIONS = [
   // DELETE /api/me removes it with the profile row.
   { version:7, name:'profiles_self_answers', up(db) {
     addColumn(db,'profiles','self_answers','TEXT');
+  }},
+  // v8 (viral round 3): when the one-time "your story expired" email went out. NULL = not yet.
+  // Claimed with UPDATE ... WHERE nudged_at IS NULL before sending, so it is sent once per profile.
+  { version:8, name:'profiles_nudged_at', up(db) {
+    addColumn(db,'profiles','nudged_at','INTEGER');
   }}
 ];
 
