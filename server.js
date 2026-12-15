@@ -902,7 +902,7 @@ const server=http.createServer(async(req,res)=>{
     if(method==='POST'&&pathname==='/api/track'){
       if(!rateLimit(`track:${hashIp(ip)}`,200,3600000))return json(res,{ok:true});
       const body=await parseBody(req,2048);
-      const allowed=new Set(['responder_started','question_answered','response_note','share_clicked','share_after_result','teaser_viewed','responder_converted','return_requested','result_unlocked','create_from_response','story_card_created','story_card_shared','story_shared','story_overlay_shown','link_copied','self_guess_started','self_guess_skipped','your_turn_viewed','your_turn_submitted']); // server-only: profile_created, response_submitted, result_viewed, own_profile_created_after_response
+      const allowed=new Set(['responder_started','question_answered','response_note','share_clicked','share_after_result','teaser_viewed','responder_converted','return_requested','result_unlocked','create_from_response','story_card_created','story_card_shared','story_shared','story_overlay_shown','link_copied','self_guess_started','self_guess_skipped','your_turn_viewed','your_turn_submitted','create_form_viewed','create_submit_tapped']); // server-only: profile_created, response_submitted, result_viewed, own_profile_created_after_response
       const event=sanitize(body.event||'',60);
       if(!allowed.has(event))return err(res,'Unknown event.');
       track(event,{profileId:sanitize(body.profileId||'',40),sessionId:sanitize(body.sessionId||'',40),userId:sanitize(body.userId||'',40),language:sanitize(body.language||'',10),platform:sanitize(body.platform||'',100),metadata:(body.metadata&&typeof body.metadata==='object'&&JSON.stringify(body.metadata).length<=512)?body.metadata:null});

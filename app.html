@@ -417,7 +417,7 @@ function renderLanding() {
 <div class="screen center" style="gap:2rem;padding-top:3rem">
   <div>
     <div class="logomark" style="margin-bottom:.5rem">TellMeMore</div>
-    <div class="small">perception intelligence</div>
+    <div class="small">anonymous &#xB7; 7 taps &#xB7; 18+</div>
   </div>
   <div style="display:flex;flex-direction:column;gap:.75rem">
     <p class="h1">Find out how<br>people actually see you.</p>
@@ -468,25 +468,43 @@ function renderCreateMode() {
 </div>`;
 }
 
+// One screen: name, birth year, email, and a small Dating toggle (default Social).
+// create_mode and create_email are no longer on the path (kept below for now).
 function renderCreateName() {
+  if (!S.createFormTracked) { S.createFormTracked = true; trackEvent('create_form_viewed'); }
+  const dating = S.mode === 'dating';
   return `
 <div class="screen">
   <div style="display:flex;align-items:center;justify-content:space-between">
-    <button class="back-btn" data-action="back-mode">&#8592; Back</button>
-    <div class="steps">
-      <div class="step-dot done"></div>
-      <div class="step-dot active"></div>
-      <div class="step-dot"></div>
-    </div>
+    <button class="back-btn" data-action="back-landing">&#8592; Back</button>
   </div>
-  <p class="h2">What is your first name?</p>
-  <p class="body">This is what responders will see. Use your real first name.</p>
+  <p class="h2">Get your anonymous link</p>
   <div class="input-group">
-    <label class="input-label" for="inp-name">First name</label>
+    <label class="input-label" for="inp-name">First name (friends see this)</label>
     <input id="inp-name" class="input" type="text" placeholder="e.g. Alex" maxlength="60" autocomplete="given-name" value="${esc(S.name)}">
   </div>
-  <button class="btn btn-primary" data-action="name-next">Continue</button>
+  <div class="input-group">
+    <label class="input-label" for="inp-birth">Birth year</label>
+    <input id="inp-birth" class="input" type="number" inputmode="numeric" placeholder="e.g. 1995" min="1900" max="2100" value="${esc(S.birthYear)}">
+  </div>
+  <div class="input-group">
+    <label class="input-label" for="inp-email">Where should we tell you when friends answer?</label>
+    <input id="inp-email" class="input" type="email" placeholder="you@example.com" maxlength="200" autocomplete="email" value="${esc(S.email)}">
+  </div>
+  <p class="small">We email you when your first signal is ready. No marketing. Friends never see your email.</p>
+  <button class="btn-ghost" data-action="toggle-dating" style="font-size:.78rem;align-self:flex-start;text-decoration:underline">${dating ? '&#x2714; Dating mode on &#xB7; switch back to Social' : 'Dating mode instead'}</button>
+  <p class="small">TellMeMore is for people aged 18 and over. Create a profile only about yourself.</p>
+  <button class="btn btn-primary" id="btn-create" data-action="create-submit">Create my link</button>
 </div>`;
+}
+
+// Keeps typed values when the form re-renders (e.g. the Dating toggle).
+function saveCreateInputs() {
+  const v = id => { const el = document.getElementById(id); return el && typeof el.value === 'string' ? el.value : null; };
+  const n = v('inp-name'), b = v('inp-birth'), e = v('inp-email');
+  if (n !== null) S.name = n.trim();
+  if (b !== null) S.birthYear = b.trim();
+  if (e !== null) S.email = e.trim();
 }
 
 function renderCreateEmail() {
@@ -762,7 +780,7 @@ function renderRespondDone() {
       <input id="inp-yt-birth" class="input" type="number" inputmode="numeric" placeholder="e.g. 1998" min="1900" max="2100">
     </div>
     <div class="input-group">
-      <label class="input-label" for="inp-yt-email">Email (to get back to your results)</label>
+      <label class="input-label" for="inp-yt-email">Email (we tell you when friends answer)</label>
       <input id="inp-yt-email" class="input" type="email" placeholder="you@example.com" maxlength="200" autocomplete="email">
     </div>
     <button class="btn btn-primary" id="btn-your-turn" data-action="your-turn-create">I'm 18+ and this is me &#x2014; get my link &#x2192;</button>
@@ -1001,7 +1019,7 @@ function bindEvents() {
     el.addEventListener('click', () => { S.mode = el.dataset.mode; S.screen = 'create_name'; render(); });
   });
 
-  const enterMap = { 'inp-name': 'name-next', 'inp-email': 'email-next', 'inp-birth': 'email-next', 'inp-return-email': 'send-magic', 'inp-yt-email': 'your-turn-create' };
+  const enterMap = { 'inp-email': 'create-submit', 'inp-return-email': 'send-magic', 'inp-yt-email': 'your-turn-create' };
   Object.entries(enterMap).forEach(([id, action]) => {
     const inp = document.getElementById(id);
     if (inp) inp.addEventListener('keydown', ev => {
@@ -1021,7 +1039,16 @@ function handleClick(e) {
   const action = el.dataset.action;
 
   switch (action) {
-    case 'start-create':  S.screen = 'create_mode'; render(); break;
+    case 'start-create':  S.mode = S.mode || 'friends'; S.screen = 'create_name'; render(); break;
+    case 'toggle-dating':
+      saveCreateInputs();
+      S.mode = S.mode === 'dating' ? 'friends' : 'dating';
+      render();
+      break;
+    case 'create-submit':
+      trackEvent('create_submit_tapped', { metadata: { mode: S.mode || 'friends' } });
+      handleCreateProfile();
+      break;
     case 'back-landing':  S.screen = 'landing';      render(); break;
     case 'back-mode':     S.screen = 'create_mode';  render(); break;
     case 'back-name':     S.screen = 'create_name';  render(); break;
@@ -1339,22 +1366,22 @@ function showStoryOverlay(dataUrl, variant) {
 
 // ─── API ACTIONS ──────────────────────────────────────────────────────────────
 async function handleCreateProfile() {
-  const inp = document.getElementById('inp-email');
-  const email = (inp ? inp.value : '').trim().toLowerCase();
-  if (!email || !email.includes('@')) { toast('Please enter a valid email address.'); return; }
-  const by = document.getElementById('inp-birth');
-  S.birthYear = (by ? by.value : '').trim();
+  saveCreateInputs();
+  if ((S.name || '').length < 2) { toast('Please enter your first name.'); return; }
   const y = parseInt(S.birthYear, 10), now = new Date().getFullYear();
   if (!y || y < 1900 || y > now) { toast('Please enter your birth year.'); return; }
   if (now - y < 18) { toast('TellMeMore is for people aged 18 and over.'); return; }
+  const email = (S.email || '').toLowerCase();
+  if (!email || !email.includes('@')) { toast('Please enter a valid email address.'); return; }
 
-  const btn = document.getElementById('btn-email-next');
+  const btn = document.getElementById('btn-create');
   if (btn) { btn.disabled = true; btn.textContent = 'Creating...'; }
 
   S.email = email;
+  S.mode = S.mode || 'friends';
   const ok = await createProfile();
   if (ok) { S.selfReturn = 'create_link'; S.screen = 'create_self_intro'; render(); }
-  else if (ok === false && btn) { btn.disabled = false; btn.textContent = 'Create my profile'; }
+  else if (ok === false && btn) { btn.disabled = false; btn.textContent = 'Create my link'; }
 }
 
 // One call for both create flows. The responder's sessionId goes with it, so the server
