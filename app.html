@@ -1407,7 +1407,14 @@ function drawStoryCard(variant = 'result') {
   g.fillStyle = '#0f0f13'; g.fillRect(0, 0, W, H);
   if (STORY_ART.ready && STORY_ART.img) {
     g.globalAlpha = variant === 'invite' ? 0.55 : 0.35;
-    try { g.drawImage(STORY_ART.img, 0, 0, W, H); } catch {}
+    // The prism sits between the brand row and the kicker on the invite; on result and gap
+    // cards it is moved up out of the way so it never collides with the signal glyph.
+    const artY = variant === 'invite' ? 80 : -420;
+    try {
+      g.drawImage(STORY_ART.img, 0, artY, W, H);
+      // Stretch the art's first row over the gap the downward shift leaves, so there is no seam.
+      if (artY > 0) g.drawImage(STORY_ART.img, 0, 0, STORY_ART.img.width, 1, 0, 0, W, artY);
+    } catch {}
     g.globalAlpha = 1;
   } else {
     const glow = g.createRadialGradient(540, 420, 0, 540, 420, 1000);
