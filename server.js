@@ -260,12 +260,19 @@ function ogMeta(title,desc,profile=null){
 
 // ── SHARE / TEASER PAGE ───────────────────────────────────────────────────────
 // SP-03: Mode label NOT shown on public-facing share/OG pages (context exposure risk for dating mode)
-function renderSharePage(profile, responseCount) {
+function renderSharePage(profile, responseCount, src=null) {
   const n = esc(profile.name);
   // SP-03: no mode label on public page
   const countText = responseCount >= 3
-    ? `<div class="count">${responseCount} person${responseCount===1?'':'s'} already answered</div>`
+    ? `<div class="count">${responseCount} ${responseCount===1?'person':'people'} already answered</div>`
     : '';
+  // Question 1 right on the page: each option opens the questions with q01 already answered.
+  // The server still validates the full answer set on submit.
+  const srcQ = src ? `&src=${src}` : '';
+  const q0 = getQuestionsForMode(normalizeMode(profile.mode))[0];
+  const q0Text = q0.text.replace(/this person/i, () => profile.name); // function: no $-patterns from the name
+  const answerBase = `${BASE_URL}/r/${profile.slug}?go=1`;
+  const options = q0.options.map(o => `<a class="opt" href="${esc(answerBase + '&a1=' + o.id + srcQ)}">${esc(o.text)}</a>`).join('\n  ');
   return `<!DOCTYPE html>
 <html lang="${esc(profile.language||'en')}">
 <head>
@@ -286,6 +293,11 @@ h1{font-size:1.2rem;font-weight:500;line-height:1.4;margin-bottom:.75rem}
 .btn-p{display:block;width:100%;padding:1rem;background:var(--accent);color:#fff;border:none;border-radius:10px;font-family:inherit;font-size:.95rem;font-weight:500;cursor:pointer;text-decoration:none;margin-bottom:.75rem}
 .btn-s{display:block;width:100%;padding:.85rem;background:transparent;color:var(--muted);border:1px solid var(--border);border-radius:10px;font-family:inherit;font-size:.85rem;cursor:pointer;text-decoration:none}
 .btn-p:hover{opacity:.9}.btn-s:hover{border-color:var(--accent);color:var(--text)}
+.age{font-size:.75rem;color:var(--text);margin:.25rem 0 .75rem;line-height:1.5}
+.q{font-size:.95rem;font-weight:500;line-height:1.5;margin-bottom:.75rem;text-align:left}
+.opt{display:block;width:100%;padding:.9rem 1rem;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:10px;font-size:.85rem;line-height:1.5;text-align:left;text-decoration:none;margin-bottom:.5rem}
+.opt:hover{border-color:var(--accent)}
+.plain{display:block;font-size:.8rem;color:var(--muted);margin:.75rem 0 .5rem}
 footer{font-size:.7rem;color:var(--muted);margin-top:1.25rem}footer a{color:var(--muted)}
 </style>
 </head>
@@ -296,8 +308,11 @@ footer{font-size:.7rem;color:var(--muted);margin-top:1.25rem}footer a{color:var(
   <p class="sub">A few short questions. Takes about 90 seconds.</p>
   ${countText}
   <div class="anon">&#x2714;&nbsp; Your answers are shown without your name.<br>We do not reveal who submitted them.</div>
-  <a class="btn-p" href="${esc(BASE_URL)}/r/${esc(profile.slug)}?go=1">I'm 18+ &#x2014; answer for ${n}</a>
-  <a class="btn-s" href="${esc(BASE_URL)}/">Create your own profile &#x2192;</a>
+  <p class="age">18+ only. Tapping an answer confirms you are 18 or older. Anonymous.</p>
+  <p class="q">${esc(q0Text)}</p>
+  ${options}
+  <a class="plain" href="${esc(answerBase + srcQ)}">I'm 18+ &#x2014; answer for ${n}</a>
+  <a class="btn-s" href="${esc(BASE_URL)}/?from=share">Create your own &#x2192;</a>
   <footer>For people aged 18 and over &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></footer>
 </div>
 </body></html>`;
@@ -597,8 +612,9 @@ const server=http.createServer(async(req,res)=>{
       const profile=db.prepare('SELECT * FROM profiles WHERE share_id=?').get(sid);
       if(!profile)return html(res,'<body style="background:#0f0f13;color:#e8e6f0;font-family:monospace;padding:2rem">Profile not found.</body>',404);
       const rCount=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND hidden=0').get(profile.id).n;
-      track('teaser_viewed',{profileId:profile.id,platform:sanitize(req.headers['user-agent']||'',100)});
-      return html(res,renderSharePage(profile,rCount));
+      const qsrc=parsed.searchParams.get('src'); const src=(qsrc==='story'||qsrc==='link')?qsrc:null; // whitelist
+      track('teaser_viewed',{profileId:profile.id,platform:sanitize(req.headers['user-agent']||'',100),metadata:src?{src}:null});
+      return html(res,renderSharePage(profile,rCount,src));
     }
 
     if(method==='GET'&&pathname==='/privacy')return html(res,renderPrivacyPage());
@@ -864,7 +880,7 @@ const server=http.createServer(async(req,res)=>{
       if(refProfId){
         db.prepare('INSERT OR IGNORE INTO referrals(id,share_id,referrer_profile_id,responder_session,src,converted,created_at)VALUES(?,?,?,?,?,0,?)').run(uid(),profile.share_id,refProfId,sessionId,src||null,Date.now());
       }
-      track('response_submitted',{profileId,sessionId,language:lang});
+      track('response_submitted',{profileId,sessionId,language:lang,metadata:src?{src}:null});
       const count=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND hidden=0').get(profileId).n;
       notifyOwner(profile,count);
       // The responder's own read, computed only from their own answers.

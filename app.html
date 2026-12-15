@@ -291,8 +291,14 @@ async function loadProfileForResponder(slug) {
   S.answers = {};
   if (isOwnProfile()) { S.screen = 'respond_intro'; render(); return; }
   // Came from the share page's "Answer" button: they already saw who and why, skip the intro.
-  S.screen = params.get('go') ? 'respond_questions' : 'respond_intro'; render();
+  // From an answer link on the share page: question 1 is already answered (a1), start at 2.
+  const go = !!params.get('go');
+  const q0 = S.questions[0], a1 = params.get('a1');
+  const pre = go && a1 && q0 && q0.options.some(o => o.id === a1);
+  if (pre) { S.answers[q0.id] = a1; S.qIndex = 1; }
+  S.screen = go ? 'respond_questions' : 'respond_intro'; render();
   trackEvent('responder_started', { profileId: data.profile.id });
+  if (pre) trackEvent('question_answered', { profileId: data.profile.id, metadata: { q: q0.id, a: a1, via: 'share' } });
 }
 
 // The owner may not answer their own profile (the server refuses it too, with 403).
@@ -351,6 +357,12 @@ async function copyText(text) {
     const ok = document.execCommand('copy');
     document.body.removeChild(ta); return ok;
   } catch { return false; }
+}
+
+// Tags the share link with where it was shared from (story | link), read by /s/.
+function withSrc(url, src) {
+  if (!url) return url;
+  return url + (url.includes('?') ? '&' : '?') + 'src=' + src;
 }
 
 async function shareOrCopy(url) {
@@ -733,7 +745,9 @@ function renderRespondQuestions() {
   if (isOwnProfile()) return renderRespondIntro();
   const q = S.questions[S.qIndex];
   if (!q) { showConfirmStep(); return '<div class="screen center"><div class="spinner"></div></div>'; }
-  return renderQuestionScreen(q, S.qIndex, S.questions.length, S.answers[q.id], '',
+  // Name instead of "this person" (responder flow only; the self guess keeps "this person").
+  const nq = { ...q, text: q.text.replace(/this person/i, () => S.respondingTo.name) };
+  return renderQuestionScreen(nq, S.qIndex, S.questions.length, S.answers[q.id], '',
     `Your identity is never revealed. ${S.respondingTo.name} only sees patterns across all responses.`);
 }
 
@@ -1131,7 +1145,7 @@ function handleClick(e) {
       break;
 
     case 'copy-link': {
-      const url = S.shareUrl || '';
+      const url = withSrc(S.shareUrl || '', 'link');
       copyText(url).then(ok => {
         if (ok) {
           toast('Link copied!');
@@ -1144,7 +1158,7 @@ function handleClick(e) {
     }
 
     case 'share-link': {
-      const url = S.shareUrl || '';
+      const url = withSrc(S.shareUrl || '', 'link');
       const onResults = S.screen === 'results';
       trackEvent(onResults ? 'share_after_result' : 'share_clicked');
       shareOrCopy(url).then(result => {
@@ -1314,7 +1328,7 @@ function shareStoryCard(variant = 'result') {
   const cached = S.storyCache[variant];
   if (!cached) { toast('Nothing to share yet.'); return; }
   const { dataUrl, file } = cached;
-  const url = S.shareUrl || '';
+  const url = withSrc(S.shareUrl || '', 'story');
   if (url) copyText(url).then(ok => {
     if (ok) { toast('Link copied — add it with the Link sticker', 4000); trackEvent('link_copied', { metadata: { via: 'story', variant } }); }
   });
@@ -1335,11 +1349,21 @@ function closeStoryOverlay() {
 }
 
 function showStoryOverlay(dataUrl, variant) {
-  trackEvent('story_overlay_shown', { metadata: { variant } });
+  // In-app browsers (Instagram, Facebook, TikTok) often cannot save a data: image by
+  // long-press or download, so there we ask for a screenshot instead.
+  const inapp = isInAppBrowser();
+  trackEvent('story_overlay_shown', { metadata: inapp ? { variant, inapp: 1 } : { variant } });
   closeStoryOverlay();
   const o = document.createElement('div');
   o.id = 'story-overlay'; o.className = 'story-overlay';
-  o.innerHTML = `
+  o.innerHTML = inapp ? `
+<div class="story-ov-inner">
+  <p class="h2" style="text-align:center">Screenshot this</p>
+  <img src="${dataUrl}" alt="Your story image" style="width:auto;max-width:100%;max-height:78vh">
+  <p class="small" style="text-align:center">1. Take a screenshot &#xB7; 2. Instagram &#x2192; Story &#x2192; pick it, crop &#xB7; 3. Link sticker &#x2192; paste (link copied)</p>
+  <button class="btn btn-primary" data-ov="copy">Copy my link again</button>
+  <button class="btn btn-ghost" data-ov="close">Close</button>
+</div>` : `
 <div class="story-ov-inner">
   <p class="h2" style="text-align:center">Long-press to save</p>
   <img src="${dataUrl}" alt="Your story image">
@@ -1356,7 +1380,7 @@ function showStoryOverlay(dataUrl, variant) {
     const b = ev.target.closest('[data-ov]');
     if (!b) { if (ev.target === o) closeStoryOverlay(); return; }
     if (b.dataset.ov === 'close') closeStoryOverlay();
-    if (b.dataset.ov === 'copy') copyText(S.shareUrl || '').then(ok => {
+    if (b.dataset.ov === 'copy') copyText(withSrc(S.shareUrl || '', 'story')).then(ok => {
       toast(ok ? 'Link copied — add it with the Link sticker' : 'Copy failed — copy the link from the page.', 3500);
       if (ok) trackEvent('link_copied', { metadata: { via: 'overlay', variant } });
     });
