@@ -379,7 +379,10 @@ function renderSharePage(profile, responseCount, src=null) {
   const q0 = getQuestionsForMode(normalizeMode(profile.mode))[0];
   const q0Text = q0.text.replace(/this person/i, () => profile.name); // function: no $-patterns from the name
   const answerBase = `${BASE_URL}/r/${profile.slug}?go=1`;
-  const options = q0.options.map(o => `<a class="opt" href="${esc(answerBase + '&a1=' + o.id + srcQ)}">${esc(o.text)}</a>`).join('\n  ');
+  // Shuffled per page view (board 4: no option wins by being first; the app shuffles too).
+  const opts0 = q0.options.slice();
+  for (let i = opts0.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [opts0[i], opts0[j]] = [opts0[j], opts0[i]]; }
+  const options = opts0.map(o => `<a class="opt" href="${esc(answerBase + '&a1=' + o.id + srcQ)}">${esc(o.text)}</a>`).join('\n  ');
   return `<!DOCTYPE html>
 <html lang="${esc(profile.language||'en')}">
 <head>

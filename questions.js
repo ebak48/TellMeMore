@@ -223,7 +223,7 @@ const QUESTIONS_V5 = [
   ]},
   { id: 'q02', mode: 'both', weight: 1, text: 'When things get really stressful, this person...', options: [
     O('a', 'Gets quieter and sharper',                         { dangerous_calm: 3, quiet_authority: 1 }),
-    O('b', 'Turns the pressure into fuel',                     { controlled_fire: 3, quiet_authority: 1 }),
+    O('b', 'Gets intense, but stays in control',               { controlled_fire: 3, quiet_authority: 1 }),
     O('c', 'Holds everyone else together first',               { protective_force: 3, soft_power: 1 }),
     O('d', "Looks unbothered, even when it isn't easy",        { hard_to_read: 2, dangerous_calm: 2 })
   ]},
@@ -246,7 +246,7 @@ const QUESTIONS_V5 = [
     O('d', "A different side, depending on who they're with",  { hard_to_read: 3, social_gravity: 1 })
   ]},
   { id: 'q11', mode: 'both', weight: 1, text: 'In a group, this person is usually the one who...', options: [
-    O('a', 'Everyone checks with before deciding',             { quiet_authority: 3, social_gravity: 1 }),
+    O('a', 'Everyone asks before they decide',                 { quiet_authority: 3, social_gravity: 1 }),
     O('b', 'Pulls people together and gets plans moving',      { social_gravity: 3, rare_energy: 1 }),
     O('c', "Notices who's left out and brings them in",        { raw_warmth: 3 }),
     O('d', 'Keeps things calm when it gets messy',             { calm_magnet: 2, soft_power: 2, protective_force: 1 })
@@ -419,8 +419,9 @@ function agreement(rows, name) {
 // "When this person walks into a room, the room usually..." + "Turns toward them" ->
 // "When Ayşe walks into a room, the room usually turns toward them."
 function statement(q, o, name) {
+  // The name stays exactly as typed: no case change (Turkish i/İ would go wrong, and it is theirs).
   const who = name || 'this person';
-  const stem = q.text.replace(/\.\.\.$/, '').replace(/this person/i, m => m[0] === 'T' ? capFirst(who) : who);
+  const stem = q.text.replace(/\.\.\.$/, '').replace(/this person/i, m => (m[0] === 'T' && !name) ? capFirst(who) : who);
   let opt = o.text;
   if (!/^I\b/.test(opt)) opt = opt.charAt(0).toLowerCase() + opt.slice(1);
   return `${stem} ${opt}.`.replace(/\s+/g, ' ');
