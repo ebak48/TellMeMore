@@ -405,7 +405,7 @@ function renderAdminPage(){
   const profilesAt3  =db.prepare('SELECT COUNT(*) AS n FROM (SELECT p.id FROM profiles p JOIN responses r ON r.profile_id=p.id AND r.hidden=0 GROUP BY p.id HAVING COUNT(r.id) BETWEEN 3 AND 4)').get().n;
   const profilesAt5  =db.prepare('SELECT COUNT(*) AS n FROM (SELECT p.id FROM profiles p JOIN responses r ON r.profile_id=p.id AND r.hidden=0 GROUP BY p.id HAVING COUNT(r.id) >= 5)').get().n;
 
-  const top=db.prepare('SELECT p.name,p.slug,COUNT(r.id) cnt FROM profiles p LEFT JOIN responses r ON r.profile_id=p.id AND r.hidden=0 GROUP BY p.id ORDER BY cnt DESC LIMIT 10').all();
+  const top=db.prepare('SELECT p.share_id,COUNT(r.id) cnt FROM profiles p LEFT JOIN responses r ON r.profile_id=p.id AND r.hidden=0 GROUP BY p.id ORDER BY cnt DESC LIMIT 10').all();
   const events=db.prepare('SELECT event,COUNT(*) n FROM analytics WHERE created_at>? GROUP BY event ORDER BY n DESC').all(now-week);
   // v4.2 P1: mode split with normalizeMode — romance and dating merged into dating
   const modeSplit=db.prepare("SELECT CASE WHEN mode IN ('dating','romance') THEN 'dating' ELSE 'friends' END AS nm, COUNT(*) AS n FROM profiles GROUP BY nm").all();
@@ -464,8 +464,8 @@ ${m('Referral → new profile conversions',conv)}
 </tbody></table>
 
 <h2>Top profiles by response count</h2>
-<table><thead><tr><th>Name</th><th>Slug</th><th>Responses</th></tr></thead><tbody>
-${top.map(t=>`<tr><td>${esc(t.name)}</td><td>${esc(t.slug)}</td><td>${t.cnt}</td></tr>`).join('')}
+<table><thead><tr><th>Profile (share id)</th><th>Responses</th></tr></thead><tbody>
+${top.map(t=>`<tr><td>${esc(t.share_id)}</td><td>${t.cnt}</td></tr>`).join('')}
 </tbody></table>
 
 <h2>Analytics events (last 7 days)</h2>
@@ -569,7 +569,7 @@ const server=http.createServer(async(req,res)=>{
     // ── API: CREATE PROFILE ───────────────────────────────────────────────────
     // LD-04: valid modes are 'friends' and 'dating' only
     if(method==='POST'&&pathname==='/api/profile'){
-      if(!rateLimit(`prof:${hashIp(ip)}`,5,3600000))return err(res,'Too many profiles. Try again later.',429);
+      if(!rateLimit(`prof:${hashIp(ip)}`,30,3600000))return err(res,'Too many profiles. Try again later.',429);
       const body=await parseBody(req);
       const name =sanitize(body.name||'',60);
       // LD-04: reject any mode not in ['friends','dating']
@@ -726,7 +726,7 @@ const server=http.createServer(async(req,res)=>{
       const body=await parseBody(req,4096);
       const profile=db.prepare('SELECT * FROM profiles WHERE id=?').get(sess.profileId);
       if(!profile)return err(res,'Profile not found.',404);
-      const n=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND hidden=0').get(profile.id).n;
+      const n=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=?').get(profile.id).n; // hidden rows count too: hiding must not re-open the guess
       if(n>=UNLOCK_THRESHOLDS.first_signals)return err(res,'Your guess is locked once friends\' answers start to show.',409);
       const va=validateAnswers(getQuestionsForMode(profile.mode),body.answers||{});
       if(va.error)return err(res,va.error);
@@ -776,7 +776,7 @@ const server=http.createServer(async(req,res)=>{
 
     // ── API: SUBMIT RESPONSE ──────────────────────────────────────────────────
     if(method==='POST'&&pathname==='/api/responses'){
-      if(!rateLimit(`resp:${hashIp(ip)}`,30,3600000))return err(res,'Too many submissions. Try again later.',429);
+      if(!rateLimit(`resp:${hashIp(ip)}`,120,3600000))return err(res,'Too many submissions. Try again later.',429);
       const body=await parseBody(req);
       const profileId =sanitize(body.profileId||'',40);
       const sessionId =sanitize(body.sessionId||uid(),40);
@@ -785,6 +785,9 @@ const server=http.createServer(async(req,res)=>{
       const lang      =sanitize(body.language||'en',10);
       const profile=db.prepare('SELECT * FROM profiles WHERE id=?').get(profileId);
       if(!profile)return err(res,'Profile not found.',404);
+      // The owner must not answer their own profile: own known answers could be subtracted
+      // from the aggregate to recover a friend's read below the anonymity floor.
+      const os=validateSession(getSession(req)); if(os&&os.profileId===profileId)return err(res,'You can\'t answer about yourself. Use "Guess yourself first" on your results.',403);
       // v4.2 P3: Completed response requires min 6 of 7 structured answers.
       // IMPORTANT: answer validation MUST come before per-profile rate limit.
       // If rate limit fires first, a 5/7 attempt blocks legitimate retry for 1 hour.
@@ -792,7 +795,7 @@ const server=http.createServer(async(req,res)=>{
       if(va.error)return err(res,va.error);
       const safe=va.safe;
       // Per-profile rate limit: only applied after answers are validated as complete.
-      if(!rateLimit(`resp:${hashIp(ip)}:${profileId}`,1,3600000))return err(res,'You have already responded to this profile recently.',429);
+      if(!rateLimit(`resp:${hashIp(ip)}:${profileId}`,4,3600000))return err(res,'You have already responded to this profile recently.',429);
       if(db.prepare('SELECT 1 FROM responses WHERE profile_id=? AND session_id=?').get(profileId,sessionId))return err(res,'You have already responded to this profile.',429);
       const today=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND created_at>?').get(profileId,Date.now()-864e5).n;
       if(today>=40)return err(res,'This profile has reached today\'s response limit.',429);
@@ -842,7 +845,7 @@ const server=http.createServer(async(req,res)=>{
     if(method==='POST'&&pathname==='/api/track'){
       if(!rateLimit(`track:${hashIp(ip)}`,200,3600000))return json(res,{ok:true});
       const body=await parseBody(req,2048);
-      const allowed=new Set(['profile_created','responder_started','question_answered','response_submitted','response_note','result_viewed','share_clicked','share_after_result','teaser_viewed','responder_converted','return_requested','result_unlocked','create_from_response','story_card_created','story_card_shared','story_shared','story_overlay_shown','link_copied','self_guess_started','self_guess_skipped','your_turn_viewed','your_turn_submitted']); // own_profile_created_after_response is now server-only
+      const allowed=new Set(['responder_started','question_answered','response_note','share_clicked','share_after_result','teaser_viewed','responder_converted','return_requested','result_unlocked','create_from_response','story_card_created','story_card_shared','story_shared','story_overlay_shown','link_copied','self_guess_started','self_guess_skipped','your_turn_viewed','your_turn_submitted']); // server-only: profile_created, response_submitted, result_viewed, own_profile_created_after_response
       const event=sanitize(body.event||'',60);
       if(!allowed.has(event))return err(res,'Unknown event.');
       track(event,{profileId:sanitize(body.profileId||'',40),sessionId:sanitize(body.sessionId||'',40),userId:sanitize(body.userId||'',40),language:sanitize(body.language||'',10),platform:sanitize(body.platform||'',100),metadata:(body.metadata&&typeof body.metadata==='object'&&JSON.stringify(body.metadata).length<=512)?body.metadata:null});

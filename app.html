@@ -197,6 +197,8 @@ const S = {
   selfSaved:    false,
   selfReturn:   'create_link', // where to go after the guess (create_link | results)
   respondingTo: null,
+  ownProfileId: null,        // this browser's owner profile, if signed in (set on /r/ pages)
+  storyCache:   {},          // variant -> { dataUrl, file }, drawn ahead of the share tap
   refProfileId: null,
   src:          null,
   result:       null,
@@ -275,16 +277,30 @@ async function loadProfileForResponder(slug) {
   S.refProfileId = params.get('ref') || null;
   S.src = params.get('src') || detectSrc();
 
-  const data = await apiFetch(`/api/profile/${encodeURIComponent(slug)}`).catch(() => null);
+  const [data, me] = await Promise.all([
+    apiFetch(`/api/profile/${encodeURIComponent(slug)}`).catch(() => null),
+    apiFetch('/api/me').catch(() => null)
+  ]);
   if (!data || !data.profile) { S.screen = 'not_found'; render(); return; }
+  // Kept apart from S.profileId so events on this page stay attributed to the answered profile.
+  S.ownProfileId = (me && me.profileId) || null;
 
   S.respondingTo = data.profile;
   S.questions = data.questions || [];
   S.qIndex = 0;
   S.answers = {};
+  if (isOwnProfile()) { S.screen = 'respond_intro'; render(); return; }
   // Came from the share page's "Answer" button: they already saw who and why, skip the intro.
   S.screen = params.get('go') ? 'respond_questions' : 'respond_intro'; render();
   trackEvent('responder_started', { profileId: data.profile.id });
+}
+
+// The owner may not answer their own profile (the server refuses it too, with 403).
+const OWN_PROFILE_MSG = 'You can\'t answer about yourself. Use "Guess yourself first" on your results.';
+function isOwnProfile() {
+  if (!S.respondingTo) return false;
+  const own = S.ownProfileId || S.profileId;
+  return !!own && own === S.respondingTo.id;
 }
 
 function detectSrc() {
@@ -391,6 +407,7 @@ function render() {
   const fn = screens[S.screen];
   app.innerHTML = fn ? fn() : '<div class="screen center"><p class="body">Unknown screen.</p></div>';
   bindEvents();
+  scheduleStoryPrep();
 }
 
 // ── LANDING ──────────────────────────────────────────────────────────────────
@@ -512,7 +529,7 @@ function renderCreateLink() {
 
   <div class="card" style="gap:.75rem;display:flex;flex-direction:column">
     <button class="btn btn-primary" data-action="story-invite">Post to your Instagram Story</button>
-    <p class="small" style="text-align:center">We copy your link first. In Instagram, add the Link sticker and paste it.</p>
+    <p class="small" style="text-align:center">1. Tap above, pick Instagram &#x2192; Story &#xB7; 2. Add the Link sticker &#xB7; 3. Paste &#x2014; we already copied your link.</p>
     <div class="label" style="margin-top:.25rem">Your share link</div>
     <div class="link-box">
       <div class="link-text">${esc(url)}</div>
@@ -545,7 +562,7 @@ function renderCreateSelfIntro() {
 <div class="screen center" style="gap:1.25rem">
   <div class="badge badge-green" style="align-self:flex-start">&#x2714; Profile created</div>
   <p class="h2">Guess yourself first?</p>
-  <p class="body">How do you think your friends will answer about you? Same ${S.selfQuestions.length || 7} questions, about 40 seconds.</p>
+  <p class="body">How will your friends answer about you? ${S.selfQuestions.length || 7} questions, about 40 seconds. Do it now: your guess locks once 3 friends answer.</p>
   <div class="anon-notice">
     <div class="anon-notice-icon">&#x2713;</div>
     <div class="anon-notice-text">Only you see your guess. It never counts as an answer. Once 3 friends have answered, you see "You think: X. Your friends say: Y."</div>
@@ -560,7 +577,7 @@ function renderCreateSelf() {
   const q = qs[S.selfIndex];
   if (!q) return '<div class="screen center"><div class="spinner"></div></div>';
   return renderQuestionScreen(q, S.selfIndex, qs.length, S.selfAnswers[q.id],
-    'Your guess &#x2014; how will friends answer?',
+    '"This person" = you. Answer the way your friends will.',
     'Only you see this. It does not count as an answer.',
     `<button class="btn btn-ghost" data-action="self-skip">Skip</button>`);
 }
@@ -665,6 +682,12 @@ function renderReturnExpired() {
 // ── RESPOND FLOW ──────────────────────────────────────────────────────────────
 function renderRespondIntro() {
   if (!S.respondingTo) return renderNotFound();
+  if (isOwnProfile()) return `
+<div class="screen center" style="gap:1.25rem">
+  <p class="h2">This is your profile</p>
+  <p class="body" style="text-align:center">${esc(OWN_PROFILE_MSG)}</p>
+  <a class="btn btn-secondary" href="/r/results">View my results</a>
+</div>`;
   const name = esc(S.respondingTo.name);
   // LD-04: mode labels — 'dating' shows as 'dating perception', 'friends' shows as 'social perception'
   const modeLabel = S.respondingTo.mode === 'dating' ? 'dating perception' : 'social perception';
@@ -689,6 +712,7 @@ function renderRespondIntro() {
 }
 
 function renderRespondQuestions() {
+  if (isOwnProfile()) return renderRespondIntro();
   const q = S.questions[S.qIndex];
   if (!q) { showConfirmStep(); return '<div class="screen center"><div class="spinner"></div></div>'; }
   return renderQuestionScreen(q, S.qIndex, S.questions.length, S.answers[q.id], '',
@@ -725,7 +749,7 @@ function renderRespondDone() {
     <div class="signal-teaser-name">${esc(d.yourRead.label)}</div>
   </div>` : ''}
   ${d.count != null ? `<p class="body" style="text-align:center">You are answer #${d.count} for ${who}.${left ? ` ${left} more until their full result opens.` : ''}</p>` : ''}
-  <p class="small" style="text-align:center">This read is only for you. It is not shared with ${who} or anyone else.</p>
+  <p class="small" style="text-align:center">This read is only for you. It is not shared with ${S.respondingTo ? who : 'them'} or anyone else.</p>
   <div class="card" style="display:flex;flex-direction:column;gap:.75rem">
     <p class="h2">Your turn: what do your friends think of you?</p>
     <p class="small">Get your own anonymous link. Takes 20 seconds.</p>
@@ -741,8 +765,7 @@ function renderRespondDone() {
       <label class="input-label" for="inp-yt-email">Email (to get back to your results)</label>
       <input id="inp-yt-email" class="input" type="email" placeholder="you@example.com" maxlength="200" autocomplete="email">
     </div>
-    <label class="check-row"><input id="chk-yt-18" type="checkbox"> <span>I'm 18 or older, and this profile is about me.</span></label>
-    <button class="btn btn-primary" id="btn-your-turn" data-action="your-turn-create">Get my link &#x2192;</button>
+    <button class="btn btn-primary" id="btn-your-turn" data-action="your-turn-create">I'm 18+ and this is me &#x2014; get my link &#x2192;</button>
     <p class="small">No marketing email. Your friends never see your email.</p>
   </div>
   <p class="small" style="text-align:center;color:var(--dim)">
@@ -780,8 +803,8 @@ function renderResults() {
   <div class="result-card" style="border-color:#7c6af560">
     <div class="result-card-head">Your guess vs. your friends</div>
     <p class="body" style="color:var(--text)">You think: <strong>${esc(r.selfRead.label)}</strong>.<br>Your friends say: <strong>${esc(r.primary.label)}</strong>.</p>
-    <p class="small" style="margin-top:.5rem">${gapMatch ? 'Spot on: you see yourself the way they do.' : 'That is your gap: how you see yourself is not how you come across.'}</p>
-    <button class="btn btn-secondary" data-action="story-gap" style="margin-top:.75rem">Share "I thought / they see" story</button>
+    <p class="small" style="margin-top:.5rem">${gapMatch ? 'Spot on. They see you the way you see yourself.' : 'Plot twist: that\'s not how you come across.'}</p>
+    <button class="btn btn-secondary" data-action="story-gap" style="margin-top:.75rem">Post my "I thought / they see" story</button>
   </div>` : (tier === 'locked' ? (r.selfGuessed
     ? `<div class="card"><p class="small">Your guess is saved. It shows here next to your friends' answers once 3 have answered.</p></div>`
     : `<div class="card" style="display:flex;flex-direction:column;gap:.5rem">
@@ -1197,7 +1220,7 @@ function drawStoryCard(variant = 'result') {
     g.fillText('Anonymous · 90 seconds', 540, 1180);
     g.fillStyle = '#7a78a0'; g.font = font(300, 34);
     g.fillText('I never see who answered.', 540, 1240);
-    footer('What do you really think of me?');
+    footer('Tap the link to answer');
     return c;
   }
 
@@ -1224,6 +1247,23 @@ function drawStoryCard(variant = 'result') {
   return c;
 }
 
+// Draw the image ahead of the tap, so the tap goes straight to the share sheet.
+function prepStory(v) {
+  if (S.storyCache[v]) return;
+  const c = drawStoryCard(v);
+  if (!c) return;
+  const d = c.toDataURL('image/png');
+  S.storyCache[v] = { dataUrl: d, file: dataUrlToFile(d, 'tellmemore-story.png') };
+}
+function scheduleStoryPrep() {
+  const vs = S.screen === 'create_link' ? ['invite']
+    : S.screen === 'results' && S.result ? (S.result.tier === 'locked' ? ['invite']
+      : [S.result.primary ? 'result' : null, (S.result.selfRead && S.result.primary) ? 'gap' : null].filter(Boolean))
+    : [];
+  if (!vs.length) return;
+  setTimeout(() => { vs.forEach(v => { try { prepStory(v); } catch {} }); }, 300);
+}
+
 function dataUrlToFile(dataUrl, name) {
   try {
     const bin = atob(dataUrl.split(',')[1]);
@@ -1240,17 +1280,18 @@ function isInAppBrowser() {
 
 // 1) copy the link first, so it is ready to paste into Instagram's Link sticker;
 // 2) open the share sheet with the image; 3) if that cannot work, show the image to long-press.
-// Everything before navigator.share is synchronous so the tap still counts as the user's gesture.
+// The image is drawn ahead of the tap (prepStory); nothing heavy runs between the tap and
+// navigator.share, so the tap still counts as the user's gesture.
 function shareStoryCard(variant = 'result') {
-  const c = drawStoryCard(variant);
-  if (!c) { toast('Nothing to share yet.'); return; }
-  trackEvent('story_card_created', { metadata: { variant } });
+  if (!S.storyCache[variant]) prepStory(variant);
+  const cached = S.storyCache[variant];
+  if (!cached) { toast('Nothing to share yet.'); return; }
+  const { dataUrl, file } = cached;
   const url = S.shareUrl || '';
-  copyText(url).then(ok => {
+  if (url) copyText(url).then(ok => {
     if (ok) { toast('Link copied — add it with the Link sticker', 4000); trackEvent('link_copied', { metadata: { via: 'story', variant } }); }
   });
-  const dataUrl = c.toDataURL('image/png');
-  const file = dataUrlToFile(dataUrl, 'tellmemore-story.png');
+  trackEvent('story_card_created', { metadata: { variant } });
   let canFile = false;
   try { canFile = !!(file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })); } catch {}
   if (canFile && !isInAppBrowser()) {
@@ -1333,6 +1374,7 @@ async function createProfile() {
     S.selfSaved  = false;
     S.selfQuestions = [];
     S.result     = null;
+    S.storyCache = {};
     return true;
   } catch (e) {
     if (/already has a profile/.test(e.message || '')) { S.screen = 'return_sent'; render(); return null; }
@@ -1347,13 +1389,11 @@ async function handleYourTurn() {
   const name = val('inp-yt-name');
   const birth = val('inp-yt-birth');
   const email = val('inp-yt-email').toLowerCase();
-  const adult = document.getElementById('chk-yt-18');
   if (name.length < 2) { toast('Please enter your first name.'); return; }
   const y = parseInt(birth, 10), now = new Date().getFullYear();
   if (!y || y < 1900 || y > now) { toast('Please enter your birth year.'); return; }
   if (now - y < 18) { toast('TellMeMore is for people aged 18 and over.'); return; }
   if (!email || !email.includes('@')) { toast('Please enter a valid email address.'); return; }
-  if (!adult || !adult.checked) { toast('Please confirm you are 18 or older.'); return; }
   const btn = document.getElementById('btn-your-turn');
   if (btn) { btn.disabled = true; btn.textContent = 'Creating...'; }
   S.name = name; S.birthYear = birth; S.email = email; S.mode = 'friends';
@@ -1362,7 +1402,7 @@ async function handleYourTurn() {
     trackEvent('your_turn_submitted');
     S.respondingTo = null; S.doneInfo = null; S.answers = {};
     S.screen = 'create_link'; render();
-  } else if (ok === false && btn) { btn.disabled = false; btn.textContent = 'Get my link \u2192'; }
+  } else if (ok === false && btn) { btn.disabled = false; btn.textContent = 'I\'m 18+ and this is me \u2014 get my link \u2192'; }
 }
 
 async function handleSendMagic() {
@@ -1418,6 +1458,7 @@ async function submitResponse() {
 async function loadResults() {
   try {
     const data = await apiFetch(`/api/results/${S.profileId}`);
+    S.storyCache = {};
     S.result = data.result;
     if (S.result && S.result.selfGuessed) S.selfSaved = true;
     if (data.profile) {
