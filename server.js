@@ -67,6 +67,28 @@ function normalizeMode(m) {
   return 'friends';
 }
 
+// ── ANSWER VALIDATION ─────────────────────────────────────────────────────────
+// Keeps only known question ids and option ids. Used for responses and for the
+// owner's own guess. Returns {safe, answered} or {error}.
+const MIN_ANSWERS = 6; // v4.2 P3: a completed set needs at least 6 of 7 answers
+function validateAnswers(questions, raw){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return {error:'Invalid answers format.'};
+  const safe={};let answered=0;
+  for(const[qid,optId]of Object.entries(raw)){
+    const q=questions.find(x=>x.id===sanitize(qid,10));if(!q||safe[q.id])continue;
+    const o=q.options.find(o=>o.id===sanitize(String(optId),5));if(!o)continue;
+    safe[q.id]=o.id;answered++;
+  }
+  if(answered<MIN_ANSWERS)return {error:'Please answer at least 6 questions.',safe,answered};
+  return {safe,answered};
+}
+// The owner's guess about themselves, as the same kind of read friends produce.
+// Computed only from the owner's own answers; never mixed with responses.
+function selfReadFor(profile){
+  if(!profile||!profile.self_answers)return null;
+  try{ const p=computeResult([{answers:profile.self_answers}]).primary; return p||null; }catch{ return null; }
+}
+
 // ── IN-MEMORY RATE LIMITER ────────────────────────────────────────────────────
 const _rl = new Map();
 setInterval(()=>{ const now=Date.now(); for(const[k,r]of _rl) if(now>r.reset+120000)_rl.delete(k); },300000);
@@ -218,7 +240,7 @@ footer{font-size:.7rem;color:var(--muted);margin-top:1.25rem}footer a{color:var(
   <p class="sub">A few short questions. Takes about 90 seconds.</p>
   ${countText}
   <div class="anon">&#x2714;&nbsp; Your answers are shown without your name.<br>We do not reveal who submitted them.</div>
-  <a class="btn-p" href="${esc(BASE_URL)}/r/${esc(profile.slug)}?go=1">Answer for ${n}</a>
+  <a class="btn-p" href="${esc(BASE_URL)}/r/${esc(profile.slug)}?go=1">I'm 18+ &#x2014; answer for ${n}</a>
   <a class="btn-s" href="${esc(BASE_URL)}/">Create your own profile &#x2192;</a>
   <footer>For people aged 18 and over &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></footer>
 </div>
@@ -274,6 +296,90 @@ function renderTermsPage(){
 </body></html>`;
 }
 
+// ── K GAUGE (weekly cohorts) ──────────────────────────────────────────────────
+// Cohort = profiles created in the same UTC week (Monday start). Aggregates only:
+// no names, emails, slugs or answers. Metrics per cohort:
+//   shared%   owners with ≥1 share event (share link, story card, link copy)
+//   3in48%    owners with ≥3 visible answers within 48h of creating the profile
+//   complete% responder completion: response_submitted ÷ responder_started (to cohort profiles)
+//   avgR      visible answers per profile
+//   c         profiles created by responders of cohort profiles ÷ answers to cohort profiles
+//   K         avgR × c  (= new owners per owner)
+//   D7%       owners (profiles ≥7 days old) with a result view on day 7 or later
+const SHARE_EVENTS=['share_clicked','share_after_result','story_card_created','story_shared','story_card_shared','link_copied'];
+function weekStart(ts){
+  const d=new Date(ts); const day=(d.getUTCDay()+6)%7; // Monday=0
+  return Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()-day);
+}
+function computeCohorts(weeks=12, now=Date.now()){
+  const day=864e5;
+  const since=weekStart(now)-(weeks-1)*7*day;
+  const profiles=db.prepare('SELECT id,created_at FROM profiles WHERE created_at>=? ORDER BY created_at').all(since);
+  if(!profiles.length)return [];
+  const ids=new Set(profiles.map(p=>p.id));
+  const byId=new Map(profiles.map(p=>[p.id,p]));
+  const per=new Map(profiles.map(p=>[p.id,{shared:false,resp:0,in48:0,started:0,submitted:0,conv:0,d7:false}]));
+  for(const r of db.prepare('SELECT profile_id,created_at FROM responses WHERE hidden=0 AND created_at>=?').all(since)){
+    if(!ids.has(r.profile_id))continue;
+    const m=per.get(r.profile_id); m.resp++;
+    if(r.created_at<=byId.get(r.profile_id).created_at+2*day)m.in48++;
+  }
+  const ph=SHARE_EVENTS.map(()=>'?').join(',');
+  for(const e of db.prepare(`SELECT DISTINCT profile_id FROM analytics WHERE created_at>=? AND event IN (${ph})`).all(since,...SHARE_EVENTS)){
+    if(ids.has(e.profile_id))per.get(e.profile_id).shared=true;
+  }
+  for(const e of db.prepare("SELECT event,profile_id,COUNT(*) n FROM analytics WHERE created_at>=? AND event IN ('responder_started','response_submitted') GROUP BY event,profile_id").all(since)){
+    if(!ids.has(e.profile_id))continue;
+    const m=per.get(e.profile_id);
+    if(e.event==='responder_started')m.started+=e.n; else m.submitted+=e.n;
+  }
+  for(const r of db.prepare("SELECT referrer_profile_id,COUNT(*) n FROM referrals WHERE converted=1 AND src='responder' GROUP BY referrer_profile_id").all()){
+    if(ids.has(r.referrer_profile_id))per.get(r.referrer_profile_id).conv+=r.n;
+  }
+  for(const e of db.prepare("SELECT profile_id,MAX(created_at) last FROM analytics WHERE event='result_viewed' AND created_at>=? GROUP BY profile_id").all(since)){
+    if(!ids.has(e.profile_id))continue;
+    if(e.last>=byId.get(e.profile_id).created_at+7*day)per.get(e.profile_id).d7=true;
+  }
+  const cohorts=new Map();
+  for(const p of profiles){
+    const w=weekStart(p.created_at);
+    if(!cohorts.has(w))cohorts.set(w,{week:w,profiles:0,shared:0,in48:0,in48Eligible:0,started:0,submitted:0,resp:0,conv:0,d7:0,d7Eligible:0});
+    const c=cohorts.get(w), m=per.get(p.id);
+    c.profiles++; if(m.shared)c.shared++;
+    if(now-p.created_at>=2*day){c.in48Eligible++; if(m.in48>=3)c.in48++;}
+    c.started+=m.started; c.submitted+=m.submitted; c.resp+=m.resp; c.conv+=m.conv;
+    if(now-p.created_at>=7*day){c.d7Eligible++; if(m.d7)c.d7++;}
+  }
+  return [...cohorts.values()].sort((a,b)=>b.week-a.week).map(c=>{
+    const avgR=c.profiles?c.resp/c.profiles:0;
+    const cc=c.resp?c.conv/c.resp:null;
+    return {...c,
+      sharedPct:c.profiles?c.shared/c.profiles:null,
+      in48Pct:c.in48Eligible?c.in48/c.in48Eligible:null,
+      completePct:c.started?Math.min(1,c.submitted/c.started):null,
+      avgR, c:cc, K:cc===null?0:avgR*cc,
+      d7Pct:c.d7Eligible?c.d7/c.d7Eligible:null};
+  });
+}
+function renderKGauge(){
+  const rows=computeCohorts();
+  const pct=v=>v===null||v===undefined?'&#x2014;':Math.round(v*100)+'%';
+  const num=(v,d=2)=>v===null||v===undefined?'&#x2014;':Number(v).toFixed(d);
+  const tone=(v,kill,ok)=>v===null||v===undefined?'':v<kill?' class="bad"':v>=ok?' class="good"':'';
+  const lbl=w=>new Date(w).toISOString().slice(5,10);
+  // Headline: newest cohort that is at least 7 days old (complete-ish), else the newest.
+  const head=rows.find(r=>Date.now()-r.week>=7*864e5)||rows[0];
+  const headline=head?`<div class="kh"><div><div class="kn${head.K<0.3?' bad':head.K>=1?' good':''}">${num(head.K)}</div><div class="ml">K &#xB7; week of ${lbl(head.week)}</div></div>
+<div><div class="kn">${pct(head.c)}</div><div class="ml">c (owners per answer)</div></div>
+<div><div class="kn">${num(head.avgR,1)}</div><div class="ml">answers / profile</div></div></div>`:'<p class="ml">No profiles in the last 12 weeks.</p>';
+  return `<h2>K gauge &#x2014; weekly cohorts (by profile created week, UTC)</h2>
+${headline}
+<div class="scroll"><table class="kt"><thead><tr><th>Week</th><th>New</th><th>Shared</th><th>3 in 48h</th><th>Resp. done</th><th>Ans/prof</th><th>c</th><th>K</th><th>D7</th></tr></thead><tbody>
+${rows.map(r=>`<tr><td>${lbl(r.week)}</td><td>${r.profiles}</td><td${tone(r.sharedPct,.4,.75)}>${pct(r.sharedPct)}</td><td${tone(r.in48Pct,.2,.6)}>${pct(r.in48Pct)}</td><td${tone(r.completePct,.6,.85)}>${pct(r.completePct)}</td><td>${num(r.avgR,1)}</td><td>${pct(r.c)}</td><td${tone(r.K,.3,1)}><b>${num(r.K)}</b></td><td${tone(r.d7Pct,.1,.4)}>${pct(r.d7Pct)}</td></tr>`).join('')}
+</tbody></table></div>
+<p class="ml">K = answers per profile &#xD7; c. c = profiles made by people who answered this cohort &#xF7; answers. 3 in 48h and D7 count only profiles old enough. Kill / viral lines: K &lt;0.3 / &#x2265;1, shared &lt;40% / &#x2265;75%, 3 in 48h &lt;20% / &#x2265;60%, completion &lt;60% / &#x2265;85%, D7 &lt;10% / &#x2265;40%.</p>`;
+}
+
 // ── ADMIN DASHBOARD ───────────────────────────────────────────────────────────
 function renderAdminPage(){
   const now=Date.now(); const day=864e5; const week=7*day;
@@ -290,7 +396,8 @@ function renderAdminPage(){
   const rv =db.prepare("SELECT COUNT(*) AS n FROM analytics WHERE event='result_viewed'").get().n;
   const conv=db.prepare('SELECT COUNT(*) AS n FROM referrals WHERE converted=1').get().n;
   const refT=db.prepare('SELECT COUNT(*) AS n FROM referrals').get().n;
-  const kEst=refT>0?((conv/refT)*100).toFixed(1)+'%':'n/a';
+  const story=db.prepare("SELECT COUNT(*) AS n FROM analytics WHERE event IN ('story_card_created')").get().n;
+  const selfG=db.prepare("SELECT COUNT(*) AS n FROM profiles WHERE self_answers IS NOT NULL").get().n;
 
   // LD-05: profile distribution by tier (locked/first_signals/emerging/unlocked)
   const profilesAt0  =db.prepare('SELECT COUNT(*) AS n FROM (SELECT p.id FROM profiles p LEFT JOIN responses r ON r.profile_id=p.id AND r.hidden=0 GROUP BY p.id HAVING COUNT(r.id)=0)').get().n;
@@ -306,7 +413,11 @@ function renderAdminPage(){
   const m=(l,v,warn=false)=>`<tr><td>${l}</td><td style="font-weight:500;color:${warn?'#f87171':'#7c6af5'}">${v}</td></tr>`;
   return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Admin — TellMeMore</title>
-<style>body{background:#0f0f13;color:#e8e6f0;font-family:ui-monospace,monospace;padding:2rem;max-width:960px;margin:0 auto}
+<style>body{background:#0f0f13;color:#e8e6f0;font-family:ui-monospace,monospace;padding:1rem;max-width:960px;margin:0 auto}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.kt{font-size:.75rem;white-space:nowrap}.kt th,.kt td{padding:.4rem .45rem}
+.kh{display:flex;gap:1.5rem;flex-wrap:wrap;margin-bottom:1rem}.kn{font-size:2rem;font-weight:500;color:#7c6af5}
+.bad{color:#f87171!important}.good{color:#4ade80!important}
 h1{font-size:1.1rem;color:#7c6af5;margin-bottom:2rem}h2{font-size:.8rem;color:#7a78a0;text-transform:uppercase;letter-spacing:.08em;margin:2rem 0 .75rem}
 table{width:100%;border-collapse:collapse;font-size:.85rem;margin-bottom:1rem}
 th,td{padding:.5rem .75rem;text-align:left;border-bottom:1px solid #2a2840}th{color:#7a78a0;font-weight:400}
@@ -316,6 +427,7 @@ th,td{padding:.5rem .75rem;text-align:left;border-bottom:1px solid #2a2840}th{co
 .warn{color:#f87171!important}
 </style></head><body>
 <h1>TellMeMore — Admin Dashboard (v4)</h1>
+${renderKGauge()}
 <div class="grid">
 <div class="mc"><div class="mn">${p}</div><div class="ml">Total profiles</div></div>
 <div class="mc"><div class="mn">${r}</div><div class="ml">Total responses</div></div>
@@ -345,9 +457,10 @@ ${m('5+ responses (unlocked)',profilesAt5)}
 ${m('Share clicks',sh)}
 ${m('Result views',rv)}
 ${m('Re-shares after result',shAR)}
+${m('Story cards made',story)}
+${m('Owners who guessed themselves',selfG)}
 ${m('Total referrals tracked',refT)}
 ${m('Referral → new profile conversions',conv)}
-${m('Referred profiles per referral (conversion, not K)',kEst)}
 </tbody></table>
 
 <h2>Top profiles by response count</h2>
@@ -469,6 +582,9 @@ const server=http.createServer(async(req,res)=>{
       if(!email||!email.includes('@'))return err(res,'Valid email is required to recover your results.');
       if(!birthYear||birthYear<1900||birthYear>thisYear)return err(res,'Please enter your birth year.');
       if(thisYear-birthYear<18)return err(res,'TellMeMore is for people aged 18 and over.',403);
+      // Optional "guess yourself first" answers. Invalid or partial sets are ignored, not an error.
+      let selfJson=null;
+      if(body.selfAnswers){ const va=validateAnswers(getQuestionsForMode(mode),body.selfAnswers); if(!va.error)selfJson=JSON.stringify(va.safe); }
       // SECURITY: an email that already exists is never attached to a new profile without proof
       // of ownership (that let anyone hijack someone's account by typing their email).
       // Instead the owner gets a login link, same reply as a new account would not leak existence.
@@ -484,10 +600,11 @@ const server=http.createServer(async(req,res)=>{
       const user={id:uid()};
       db.prepare('INSERT INTO users(id,email,birth_year,created_at)VALUES(?,?,?,?)').run(user.id,email,birthYear,Date.now());
       const profileId=uid(); const slug=slugify(name); const sId=shareId(); const sessionTok=tok();
-      db.prepare('INSERT INTO profiles(id,user_id,slug,share_id,name,mode,language,question_version,created_at)VALUES(?,?,?,?,?,?,?,?,?)').run(profileId,user.id,slug,sId,name,mode,lang,QUESTION_BANK_VERSION,Date.now());
+      db.prepare('INSERT INTO profiles(id,user_id,slug,share_id,name,mode,language,question_version,self_answers,created_at)VALUES(?,?,?,?,?,?,?,?,?,?)').run(profileId,user.id,slug,sId,name,mode,lang,QUESTION_BANK_VERSION,selfJson,Date.now());
       db.prepare('INSERT INTO owner_sessions(token,user_id,profile_id,expires_at)VALUES(?,?,?,?)').run(sessionTok,user.id,profileId,Date.now()+30*864e5);
       setSessionCookie(res,sessionTok);
       track('profile_created',{profileId,userId:user.id,language:lang});
+      if(selfJson)track('self_guess_saved',{profileId,userId:user.id});
       // Referral attribution: if this browser tab answered someone else's profile, credit it.
       const respSession=sanitize(body.sessionId||'',40);
       if(respSession){
@@ -597,6 +714,27 @@ const server=http.createServer(async(req,res)=>{
       clearCookie(res);return json(res,{ok:true});
     }
 
+    // ── API: SELF GUESS (owner only) ──────────────────────────────────────────
+    // The owner answers the same 7 questions about themselves. Stored on the profile row,
+    // never in responses: it does not count as an answer and never changes friends' results,
+    // counts, notifications or preview images. It can be set or changed only while the
+    // results are still locked, so it stays a guess made before seeing what friends said.
+    if(method==='POST'&&pathname==='/api/self'){
+      const sess=validateSession(getSession(req));
+      if(!sess)return err(res,'Not authenticated.',401);
+      if(!rateLimit(`self:${sess.profileId}`,20,3600000))return err(res,'Too many requests. Try again later.',429);
+      const body=await parseBody(req,4096);
+      const profile=db.prepare('SELECT * FROM profiles WHERE id=?').get(sess.profileId);
+      if(!profile)return err(res,'Profile not found.',404);
+      const n=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND hidden=0').get(profile.id).n;
+      if(n>=UNLOCK_THRESHOLDS.first_signals)return err(res,'Your guess is locked once friends\' answers start to show.',409);
+      const va=validateAnswers(getQuestionsForMode(profile.mode),body.answers||{});
+      if(va.error)return err(res,va.error);
+      db.prepare('UPDATE profiles SET self_answers=? WHERE id=?').run(JSON.stringify(va.safe),profile.id);
+      track('self_guess_saved',{profileId:profile.id,userId:sess.userId});
+      return json(res,{ok:true});
+    }
+
     // ── API: RESULTS ──────────────────────────────────────────────────────────
     if(method==='GET'&&pathname.startsWith('/api/results/')){
       const sess=validateSession(getSession(req));
@@ -620,6 +758,17 @@ const server=http.createServer(async(req,res)=>{
       }else if(result.tier==='emerging'){
         for(const k of ['signals','ranked','secondary','tertiary','blindSpot'])result[k]=null;
       }
+      // Owner's own guess: shown only once friends' results show (never while locked).
+      // At first_signals only its label, matching what is shown of the friends' read.
+      result.selfGuessed=!!profile.self_answers;
+      result.selfRead=null;
+      if(result.tier!=='locked'){
+        const s=selfReadFor(profile);
+        if(s){
+          result.selfRead={signal:s.signal,label:s.label,label_tr:s.label_tr,icon:s.icon};
+          if(result.tier!=='first_signals')result.selfRead.text=s.text;
+        }
+      }
       track('result_viewed',{profileId,userId:sess.userId,language:profile.language});
       // v4.2 P1: normalizeMode on result response
       return json(res,{profile:{name:profile.name,mode:normalizeMode(profile.mode),shareId:profile.share_id,slug:profile.slug},result});
@@ -636,19 +785,12 @@ const server=http.createServer(async(req,res)=>{
       const lang      =sanitize(body.language||'en',10);
       const profile=db.prepare('SELECT * FROM profiles WHERE id=?').get(profileId);
       if(!profile)return err(res,'Profile not found.',404);
-      const rawAns=body.answers||{};
-      if(typeof rawAns!=='object'||Array.isArray(rawAns))return err(res,'Invalid answers format.');
-      const questions=getQuestionsForMode(profile.mode);
-      const safe={};let answered=0;
-      for(const[qid,optId]of Object.entries(rawAns)){
-        const q=questions.find(x=>x.id===sanitize(qid,10));if(!q)continue;
-        const o=q.options.find(o=>o.id===sanitize(String(optId),5));if(!o)continue;
-        safe[q.id]=o.id;answered++;
-      }
       // v4.2 P3: Completed response requires min 6 of 7 structured answers.
       // IMPORTANT: answer validation MUST come before per-profile rate limit.
       // If rate limit fires first, a 5/7 attempt blocks legitimate retry for 1 hour.
-      if(answered<6)return err(res,'Please answer at least 6 questions.');
+      const va=validateAnswers(getQuestionsForMode(profile.mode),body.answers||{});
+      if(va.error)return err(res,va.error);
+      const safe=va.safe;
       // Per-profile rate limit: only applied after answers are validated as complete.
       if(!rateLimit(`resp:${hashIp(ip)}:${profileId}`,1,3600000))return err(res,'You have already responded to this profile recently.',429);
       if(db.prepare('SELECT 1 FROM responses WHERE profile_id=? AND session_id=?').get(profileId,sessionId))return err(res,'You have already responded to this profile.',429);
@@ -700,7 +842,7 @@ const server=http.createServer(async(req,res)=>{
     if(method==='POST'&&pathname==='/api/track'){
       if(!rateLimit(`track:${hashIp(ip)}`,200,3600000))return json(res,{ok:true});
       const body=await parseBody(req,2048);
-      const allowed=new Set(['profile_created','responder_started','question_answered','response_submitted','response_note','result_viewed','share_clicked','share_after_result','teaser_viewed','responder_converted','return_requested','result_unlocked','create_from_response','story_card_created','story_card_shared']); // own_profile_created_after_response is now server-only
+      const allowed=new Set(['profile_created','responder_started','question_answered','response_submitted','response_note','result_viewed','share_clicked','share_after_result','teaser_viewed','responder_converted','return_requested','result_unlocked','create_from_response','story_card_created','story_card_shared','story_shared','story_overlay_shown','link_copied','self_guess_started','self_guess_skipped','your_turn_viewed','your_turn_submitted']); // own_profile_created_after_response is now server-only
       const event=sanitize(body.event||'',60);
       if(!allowed.has(event))return err(res,'Unknown event.');
       track(event,{profileId:sanitize(body.profileId||'',40),sessionId:sanitize(body.sessionId||'',40),userId:sanitize(body.userId||'',40),language:sanitize(body.language||'',10),platform:sanitize(body.platform||'',100),metadata:(body.metadata&&typeof body.metadata==='object'&&JSON.stringify(body.metadata).length<=512)?body.metadata:null});

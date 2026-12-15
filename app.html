@@ -136,7 +136,18 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:1
 .signal-teaser-sub{font-size:.8rem;color:var(--dim);letter-spacing:.05em}
 
 /* ── TOAST ── */
-.toast{position:fixed;bottom:2rem;left:50%;transform:translateX(-50%);background:var(--s1);border:1px solid var(--border2);border-radius:8px;padding:.65rem 1.25rem;font-size:.8rem;color:var(--text);white-space:nowrap;z-index:999;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast{position:fixed;bottom:2rem;left:50%;transform:translateX(-50%);background:var(--s1);border:1px solid var(--border2);border-radius:8px;padding:.65rem 1.25rem;font-size:.8rem;color:var(--text);max-width:92vw;width:max-content;text-align:center;z-index:1001;opacity:0;transition:opacity .2s;pointer-events:none}
+
+/* ── STORY IMAGE OVERLAY (fallback when the share sheet cannot take a file) ── */
+.story-overlay{position:fixed;inset:0;background:rgba(8,8,12,.94);z-index:1000;overflow-y:auto;display:flex;justify-content:center;padding:1rem}
+.story-ov-inner{width:100%;max-width:420px;display:flex;flex-direction:column;gap:.75rem;align-items:stretch}
+.story-ov-inner img{width:62%;max-width:260px;align-self:center;border-radius:12px;border:1px solid var(--border2);-webkit-touch-callout:default;user-select:auto}
+.story-steps{font-size:.8rem;color:var(--muted);line-height:1.7;padding-left:1.25rem}
+.story-ov-inner a.btn{display:block;text-align:center;text-decoration:none}
+
+/* ── CHECKBOX ROW ── */
+.check-row{display:flex;gap:.6rem;align-items:flex-start;font-size:.8rem;color:var(--muted);line-height:1.5;cursor:pointer}
+.check-row input{width:18px;height:18px;margin-top:.1rem;accent-color:var(--accent);flex-shrink:0}
 .toast.show{opacity:1}
 
 /* ── MAGIC LINK BOX ── */
@@ -180,6 +191,11 @@ const S = {
   answers:      {},
   birthYear:    '',
   doneInfo:     null,        // { count, unlockAt, yourRead } after a response
+  selfQuestions: [],         // same 7 questions, answered by the owner about themselves
+  selfIndex:    0,
+  selfAnswers:  {},
+  selfSaved:    false,
+  selfReturn:   'create_link', // where to go after the guess (create_link | results)
   respondingTo: null,
   refProfileId: null,
   src:          null,
@@ -220,7 +236,8 @@ function boot() {
 
   const params = new URLSearchParams(location.search);
   if (params.get('auth') === 'expired') { S.screen = 'return_expired'; render(); return; }
-  if (params.get('from')) { trackEvent('create_from_response'); S.screen = 'create_mode'; render(); return; }
+  // Coming from "Get my own reading": skip the mode picker, default to Social.
+  if (params.get('from')) { trackEvent('create_from_response'); S.mode = S.mode || 'friends'; S.screen = 'create_name'; render(); return; }
 
   checkSessionSilently(() => { S.screen = 'landing'; render(); });
 }
@@ -357,6 +374,8 @@ function render() {
     create_name:       renderCreateName,
     create_email:      renderCreateEmail,
     create_link:       renderCreateLink,
+    create_self_intro: renderCreateSelfIntro,
+    create_self:       renderCreateSelf,
     return_email:      renderReturnEmail,
     return_sent:       renderReturnSent,
     return_expired:    renderReturnExpired,
@@ -492,13 +511,22 @@ function renderCreateLink() {
   <p class="body">Send this to friends or anyone you want perception from. They answer in 90 seconds, anonymously.</p>
 
   <div class="card" style="gap:.75rem;display:flex;flex-direction:column">
-    <div class="label">Your share link</div>
+    <button class="btn btn-primary" data-action="story-invite">Post to your Instagram Story</button>
+    <p class="small" style="text-align:center">We copy your link first. In Instagram, add the Link sticker and paste it.</p>
+    <div class="label" style="margin-top:.25rem">Your share link</div>
     <div class="link-box">
       <div class="link-text">${esc(url)}</div>
       <button class="link-copy" id="btn-copy-link" data-action="copy-link">Copy</button>
     </div>
-    <button class="btn btn-primary" data-action="share-link" style="margin-top:.25rem">&#x2197; Share link</button>
+    <button class="btn btn-secondary" data-action="share-link" style="margin-top:.25rem">&#x2197; Share link</button>
   </div>
+
+  ${!S.selfSaved ? `
+  <div class="card" style="display:flex;flex-direction:column;gap:.5rem">
+    <div class="label">Optional</div>
+    <p class="body">Guess how your friends will answer. Once 3 have answered, you see your guess next to theirs.</p>
+    <button class="btn btn-secondary" data-action="self-start" data-return="create_link">Guess yourself first</button>
+  </div>` : ''}
 
   <div class="card">
     <div class="label" style="margin-bottom:.75rem">How unlocking works</div>
@@ -507,6 +535,94 @@ function renderCreateLink() {
 
   <button class="btn btn-secondary" data-action="go-results">View my results</button>
 </div>`;
+}
+
+// ── GUESS YOURSELF FIRST (optional) ───────────────────────────────────────────
+// The owner answers the same 7 questions about themselves. Saved on the profile only:
+// it never counts as an answer and never changes what friends' answers show.
+function renderCreateSelfIntro() {
+  return `
+<div class="screen center" style="gap:1.25rem">
+  <div class="badge badge-green" style="align-self:flex-start">&#x2714; Profile created</div>
+  <p class="h2">Guess yourself first?</p>
+  <p class="body">How do you think your friends will answer about you? Same ${S.selfQuestions.length || 7} questions, about 40 seconds.</p>
+  <div class="anon-notice">
+    <div class="anon-notice-icon">&#x2713;</div>
+    <div class="anon-notice-text">Only you see your guess. It never counts as an answer. Once 3 friends have answered, you see "You think: X. Your friends say: Y."</div>
+  </div>
+  <button class="btn btn-primary" data-action="self-begin">Start my guess</button>
+  <button class="btn btn-ghost" data-action="self-skip">Skip for now</button>
+</div>`;
+}
+
+function renderCreateSelf() {
+  const qs = S.selfQuestions;
+  const q = qs[S.selfIndex];
+  if (!q) return '<div class="screen center"><div class="spinner"></div></div>';
+  return renderQuestionScreen(q, S.selfIndex, qs.length, S.selfAnswers[q.id],
+    'Your guess &#x2014; how will friends answer?',
+    'Only you see this. It does not count as an answer.',
+    `<button class="btn btn-ghost" data-action="self-skip">Skip</button>`);
+}
+
+// Shared by the responder flow and the self-guess flow.
+function renderQuestionScreen(q, idx, total, sel, kicker, notice, extra = '') {
+  const pct = (idx / total * 100).toFixed(0);
+  return `
+<div class="screen" style="padding-bottom:1.5rem">
+  <div>
+    <div class="progress-row" style="margin-bottom:.5rem">
+      <span class="small">${idx + 1} of ${total}</span>
+      <span class="small">${pct}%</span>
+    </div>
+    <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+  </div>
+  ${kicker ? `<p class="label" style="margin-top:.25rem">${kicker}</p>` : ''}
+  <p class="h2" style="margin-top:.5rem">${esc(q.text)}</p>
+  <div id="options-list">
+    ${q.options.map(o => `
+    <button class="option ${sel === o.id ? 'selected' : ''}" data-option="${esc(o.id)}" data-qid="${esc(q.id)}">
+      ${esc(o.text)}
+    </button>`).join('')}
+  </div>
+  <div class="anon-notice" style="margin-top:auto">
+    <div class="anon-notice-icon">&#x2713;</div>
+    <div class="anon-notice-text">${esc(notice)}</div>
+  </div>
+  ${extra}
+</div>`;
+}
+
+async function startSelfGuess(returnTo) {
+  S.selfReturn = returnTo || 'create_link';
+  S.selfIndex = 0; S.selfAnswers = {};
+  if (!S.selfQuestions.length) {
+    if (S.questions.length) S.selfQuestions = S.questions.slice();
+    else if (S.slug) {
+      const d = await apiFetch(`/api/profile/${encodeURIComponent(S.slug)}`).catch(() => null);
+      S.selfQuestions = (d && d.questions) || [];
+    }
+  }
+  if (!S.selfQuestions.length) { toast('Could not load the questions. Try again.'); return; }
+  trackEvent('self_guess_started');
+  S.screen = 'create_self'; render();
+}
+
+async function saveSelfGuess() {
+  S.screen = 'loading'; render();
+  try {
+    await apiFetch('/api/self', { method: 'POST', body: JSON.stringify({ answers: S.selfAnswers }) });
+    S.selfSaved = true;
+    toast('Guess saved. You will see it next to your friends\' answers.', 3500);
+  } catch (e) {
+    toast(e.message || 'Could not save your guess.', 3500);
+  }
+  finishSelfGuess();
+}
+
+function finishSelfGuess() {
+  if (S.selfReturn === 'results') { S.screen = 'results_loading'; render(); loadResults(); }
+  else { S.screen = 'create_link'; render(); }
 }
 
 // ── RETURN FLOW ───────────────────────────────────────────────────────────────
@@ -567,38 +683,16 @@ function renderRespondIntro() {
   <p class="body" style="text-align:center">
     ${qCount} questions &middot; about 90 seconds.<br>Be honest &#x2014; they only see patterns, not your individual answers.
   </p>
-  <button class="btn btn-primary" data-action="start-questions">Start answering</button>
-  <p class="small" style="text-align:center;color:var(--dim)">For people aged 18 and over.</p>
+  <button class="btn btn-primary" data-action="start-questions">I'm 18+ &#x2014; start</button>
+  <p class="small" style="text-align:center;color:var(--dim)">For people aged 18 and over. By starting you confirm you are 18 or older.</p>
 </div>`;
 }
 
 function renderRespondQuestions() {
   const q = S.questions[S.qIndex];
   if (!q) { showConfirmStep(); return '<div class="screen center"><div class="spinner"></div></div>'; }
-  const pct = ((S.qIndex) / S.questions.length * 100).toFixed(0);
-  const sel = S.answers[q.id];
-
-  return `
-<div class="screen" style="padding-bottom:1.5rem">
-  <div>
-    <div class="progress-row" style="margin-bottom:.5rem">
-      <span class="small">${S.qIndex + 1} of ${S.questions.length}</span>
-      <span class="small">${pct}%</span>
-    </div>
-    <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
-  </div>
-  <p class="h2" style="margin-top:.5rem">${esc(q.text)}</p>
-  <div id="options-list">
-    ${q.options.map(o => `
-    <button class="option ${sel === o.id ? 'selected' : ''}" data-option="${esc(o.id)}" data-qid="${esc(q.id)}">
-      ${esc(o.text)}
-    </button>`).join('')}
-  </div>
-  <div class="anon-notice" style="margin-top:auto">
-    <div class="anon-notice-icon">&#x2713;</div>
-    <div class="anon-notice-text">Your identity is never revealed. ${esc(S.respondingTo.name)} only sees patterns across all responses.</div>
-  </div>
-</div>`;
+  return renderQuestionScreen(q, S.qIndex, S.questions.length, S.answers[q.id], '',
+    `Your identity is never revealed. ${S.respondingTo.name} only sees patterns across all responses.`);
 }
 
 // Panel round 1: the free-text note is gone (it could not stay anonymous or moderated).
@@ -631,9 +725,25 @@ function renderRespondDone() {
     <div class="signal-teaser-name">${esc(d.yourRead.label)}</div>
   </div>` : ''}
   ${d.count != null ? `<p class="body" style="text-align:center">You are answer #${d.count} for ${who}.${left ? ` ${left} more until their full result opens.` : ''}</p>` : ''}
-  <div class="card" style="text-align:center">
-    <p class="body" style="margin-bottom:1rem">Now see what your friends say about you.</p>
-    <a href="/?from=1" class="btn btn-primary" style="text-decoration:none;display:block;padding:.875rem;border-radius:10px;text-align:center">Get my own reading &#x2192;</a>
+  <p class="small" style="text-align:center">This read is only for you. It is not shared with ${who} or anyone else.</p>
+  <div class="card" style="display:flex;flex-direction:column;gap:.75rem">
+    <p class="h2">Your turn: what do your friends think of you?</p>
+    <p class="small">Get your own anonymous link. Takes 20 seconds.</p>
+    <div class="input-group">
+      <label class="input-label" for="inp-yt-name">First name</label>
+      <input id="inp-yt-name" class="input" type="text" placeholder="e.g. Alex" maxlength="60" autocomplete="given-name">
+    </div>
+    <div class="input-group">
+      <label class="input-label" for="inp-yt-birth">Birth year</label>
+      <input id="inp-yt-birth" class="input" type="number" inputmode="numeric" placeholder="e.g. 1998" min="1900" max="2100">
+    </div>
+    <div class="input-group">
+      <label class="input-label" for="inp-yt-email">Email (to get back to your results)</label>
+      <input id="inp-yt-email" class="input" type="email" placeholder="you@example.com" maxlength="200" autocomplete="email">
+    </div>
+    <label class="check-row"><input id="chk-yt-18" type="checkbox"> <span>I'm 18 or older, and this profile is about me.</span></label>
+    <button class="btn btn-primary" id="btn-your-turn" data-action="your-turn-create">Get my link &#x2192;</button>
+    <p class="small">No marketing email. Your friends never see your email.</p>
   </div>
   <p class="small" style="text-align:center;color:var(--dim)">
     <a href="/privacy" style="color:var(--dim);text-decoration:none">Privacy policy</a>
@@ -661,6 +771,24 @@ function renderResults() {
     emerging:      'Emerging signal',
     unlocked:      'Full result unlocked'
   };
+
+  // Gap card: the owner's own guess next to what friends say. The server sends selfRead
+  // only once the tier is past 'locked'.
+  const hasGap = !!(r.selfRead && r.primary && tier !== 'locked');
+  const gapMatch = hasGap && r.selfRead.signal === r.primary.signal;
+  const gapCard = hasGap ? `
+  <div class="result-card" style="border-color:#7c6af560">
+    <div class="result-card-head">Your guess vs. your friends</div>
+    <p class="body" style="color:var(--text)">You think: <strong>${esc(r.selfRead.label)}</strong>.<br>Your friends say: <strong>${esc(r.primary.label)}</strong>.</p>
+    <p class="small" style="margin-top:.5rem">${gapMatch ? 'Spot on: you see yourself the way they do.' : 'That is your gap: how you see yourself is not how you come across.'}</p>
+    <button class="btn btn-secondary" data-action="story-gap" style="margin-top:.75rem">Share "I thought / they see" story</button>
+  </div>` : (tier === 'locked' ? (r.selfGuessed
+    ? `<div class="card"><p class="small">Your guess is saved. It shows here next to your friends' answers once 3 have answered.</p></div>`
+    : `<div class="card" style="display:flex;flex-direction:column;gap:.5rem">
+    <div class="label">Optional</div>
+    <p class="body">Guess how your friends will answer. You see your guess next to theirs once 3 have answered.</p>
+    <button class="btn btn-secondary" data-action="self-start" data-return="results">Guess yourself first</button>
+  </div>`) : '');
 
   const nextUnlock = r.nextUnlock;
   const nextMessage = nextUnlock
@@ -699,9 +827,14 @@ function renderResults() {
       <div class="link-text">${esc(url)}</div>
       <button class="link-copy" id="btn-copy-results" data-action="copy-link">Copy</button>
     </div>
+    ${tier === 'locked' ? `
+    <button class="btn btn-primary" data-action="story-invite" style="margin-top:.75rem">Post to your Instagram Story</button>
+    <button class="btn btn-secondary" data-action="share-link" style="margin-top:.5rem">&#x2197; Share link</button>` : `
     <button class="btn btn-primary" data-action="share-link" style="margin-top:.75rem">&#x2197; Share for more responses</button>
-    ${r.primary && tier !== 'locked' ? `<button class="btn btn-secondary" data-action="story-card" style="margin-top:.5rem">Share as story image</button>` : ''}
+    ${r.primary ? `<button class="btn btn-secondary" data-action="story-result" style="margin-top:.5rem">Share as story image</button>` : ''}`}
   </div>
+
+  ${gapCard}
 
   <!-- Tier: locked — no responses yet -->
   ${tier === 'locked' ? `
@@ -845,7 +978,7 @@ function bindEvents() {
     el.addEventListener('click', () => { S.mode = el.dataset.mode; S.screen = 'create_name'; render(); });
   });
 
-  const enterMap = { 'inp-name': 'name-next', 'inp-email': 'email-next', 'inp-birth': 'email-next', 'inp-return-email': 'send-magic' };
+  const enterMap = { 'inp-name': 'name-next', 'inp-email': 'email-next', 'inp-birth': 'email-next', 'inp-return-email': 'send-magic', 'inp-yt-email': 'your-turn-create' };
   Object.entries(enterMap).forEach(([id, action]) => {
     const inp = document.getElementById(id);
     if (inp) inp.addEventListener('keydown', ev => {
@@ -892,8 +1025,23 @@ function handleClick(e) {
       handleSendMagic();
       break;
 
-    case 'story-card':
-      shareStoryCard();
+    case 'story-invite': shareStoryCard('invite'); break;
+    case 'story-result': shareStoryCard('result'); break;
+    case 'story-gap':    shareStoryCard('gap');    break;
+
+    case 'self-start':
+      startSelfGuess(el.dataset.return || 'create_link');
+      break;
+    case 'self-begin':
+      startSelfGuess(S.selfReturn);
+      break;
+    case 'self-skip':
+      trackEvent('self_guess_skipped', { metadata: { at: S.screen === 'create_self' ? S.selfIndex : -1 } });
+      finishSelfGuess();
+      break;
+
+    case 'your-turn-create':
+      handleYourTurn();
       break;
 
     case 'hide-response': {
@@ -937,6 +1085,7 @@ function handleClick(e) {
       copyText(url).then(ok => {
         if (ok) {
           toast('Link copied!');
+          trackEvent('link_copied', { metadata: { via: 'button' } });
           const btn = document.getElementById('btn-copy-link') || document.getElementById('btn-copy-results');
           if (btn) { btn.textContent = 'Copied!'; btn.classList.add('copied'); setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 2000); }
         } else { toast('Copy failed — select the link manually.'); }
@@ -973,6 +1122,17 @@ function selectOption(qid, optId) {
   if (_selectLocked) return;
   _selectLocked = true;
 
+  if (S.screen === 'create_self') {
+    S.selfAnswers[qid] = optId;
+    setTimeout(() => {
+      _selectLocked = false;
+      S.selfIndex++;
+      if (S.selfIndex >= S.selfQuestions.length) saveSelfGuess();
+      else render();
+    }, 280);
+    return;
+  }
+
   S.answers[qid] = optId;
   trackEvent('question_answered', { metadata: { q: qid, a: optId } });
 
@@ -992,10 +1152,15 @@ function showConfirmStep() {
 }
 
 // ─── STORY CARD (1080x1920 image for Instagram / WhatsApp status) ────────────
-// Drawn on the phone with canvas: no server, no extra libraries. Shows only the
-// primary signal and the share link, never answers or who gave them.
-function drawStoryCard() {
-  const r = S.result; if (!r || !r.primary) return null;
+// Drawn on the phone with canvas: no server, no extra libraries.
+//   invite: zero answers, an invitation with the share link, no signals
+//   result: the primary signal friends see
+//   gap:    the owner's own guess next to the primary signal friends see
+// Never shows single answers or who gave them.
+function drawStoryCard(variant = 'result') {
+  const r = S.result;
+  if (variant === 'result' && !(r && r.primary)) return null;
+  if (variant === 'gap' && !(r && r.primary && r.selfRead)) return null;
   const c = document.createElement('canvas'); c.width = 1080; c.height = 1920;
   const g = c.getContext('2d');
   const font = (w, px) => `${w} ${px}px -apple-system, 'Helvetica Neue', 'Segoe UI', Roboto, sans-serif`;
@@ -1004,47 +1169,131 @@ function drawStoryCard() {
   glow.addColorStop(0, 'rgba(83,74,183,0.45)'); glow.addColorStop(1, 'rgba(12,11,16,0)');
   g.fillStyle = glow; g.fillRect(0, 0, 1080, 1920);
   g.textAlign = 'center';
+  // Big label split over up to two lines, shrunk to fit 960px.
+  // text: a label (split into two lines) or an array of ready lines.
+  const big = (text, y, start = 150, weight = 200, color = '#f0eeff') => {
+    const words = Array.isArray(text) ? null : String(text).toUpperCase().split(' ');
+    const lines = !words ? text : words.length > 1 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : words;
+    let size = start; g.font = font(weight, size);
+    while (Math.max(...lines.map(l => g.measureText(l).width)) > 960 && size > 60) { size -= 6; g.font = font(weight, size); }
+    g.fillStyle = color;
+    lines.forEach((l, i) => g.fillText(l, 540, y + i * (size + 30)));
+    return y + (lines.length - 1) * (size + 30) + size;
+  };
+  const link = (S.shareUrl || location.origin).replace(/^https?:\/\//, '');
+  const footer = (ask) => {
+    g.fillStyle = '#e8e6f0'; g.font = font(400, 52); g.fillText(ask, 540, 1480);
+    g.fillStyle = '#7a78a0'; g.font = font(300, 36); g.fillText('Answer anonymously at', 540, 1560);
+    g.fillStyle = '#9b8cff'; g.font = font(400, 38); g.fillText(link, 540, 1620);
+    g.fillStyle = '#4a4870'; g.font = font(400, 30); g.fillText('TELL ME MORE', 540, 1840);
+  };
+
+  if (variant === 'invite') {
+    g.fillStyle = '#7a78a0'; g.font = font(300, 40);
+    g.fillText('BE HONEST', 540, 560);
+    const end = big(['HOW DO YOU', 'REALLY'], 720, 130);
+    big(['SEE ME?'], end + 30, 130, 200, '#9b8cff');
+    g.fillStyle = '#7c6af5'; g.font = font(300, 40);
+    g.fillText('Anonymous · 90 seconds', 540, 1180);
+    g.fillStyle = '#7a78a0'; g.font = font(300, 34);
+    g.fillText('I never see who answered.', 540, 1240);
+    footer('What do you really think of me?');
+    return c;
+  }
+
+  const n = r.responseCount;
+  if (variant === 'gap') {
+    g.fillStyle = '#7a78a0'; g.font = font(300, 40);
+    g.fillText('I THOUGHT I WAS', 540, 380);
+    const e1 = big(r.selfRead.label, 500, 110, 200, '#b8b6d0');
+    g.fillStyle = '#7a78a0'; g.font = font(300, 40);
+    g.fillText('MY FRIENDS SEE', 540, e1 + 120);
+    const e2 = big(r.primary.label, e1 + 240, 120);
+    g.fillStyle = '#7c6af5'; g.font = font(300, 38);
+    g.fillText(`${n} people · anonymous`, 540, e2 + 60);
+    footer('What do you see?');
+    return c;
+  }
+
   g.fillStyle = '#7a78a0'; g.font = font(300, 40);
   g.fillText('PEOPLE SEE ME AS', 540, 620);
-  const words = String(r.primary.label).toUpperCase().split(' ');
-  const lines = words.length > 1 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : words;
-  g.fillStyle = '#f0eeff';
-  let size = 150; g.font = font(200, size);
-  while (Math.max(...lines.map(l => g.measureText(l).width)) > 960 && size > 70) { size -= 6; g.font = font(200, size); }
-  lines.forEach((l, i) => g.fillText(l, 540, 820 + i * (size + 30)));
-  const n = r.responseCount;
+  const e = big(r.primary.label, 820, 150);
   g.fillStyle = '#7c6af5'; g.font = font(300, 38);
-  g.fillText(`${n} people \u00b7 anonymous`, 540, 820 + lines.length * (size + 30) + 60);
-  g.fillStyle = '#e8e6f0'; g.font = font(400, 52);
-  g.fillText('Do you agree?', 540, 1480);
-  g.fillStyle = '#7a78a0'; g.font = font(300, 36);
-  g.fillText('Answer anonymously at', 540, 1560);
-  g.fillStyle = '#9b8cff'; g.font = font(400, 38);
-  g.fillText((S.shareUrl || location.origin).replace(/^https?:\/\//, ''), 540, 1620);
-  g.fillStyle = '#4a4870'; g.font = font(400, 30);
-  g.fillText('TELL ME MORE', 540, 1840);
+  g.fillText(`${n} people · anonymous`, 540, e + 60);
+  footer('Do you agree?');
   return c;
 }
 
-function shareStoryCard() {
-  const c = drawStoryCard(); if (!c) return;
-  trackEvent('story_card_created');
-  c.toBlob(async blob => {
-    if (!blob) { toast('Could not make the image.'); return; }
-    const file = new File([blob], 'tellmemore-story.png', { type: 'image/png' });
-    try {
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], text: S.shareUrl || '' });
-        trackEvent('story_card_shared');
-        return;
-      }
-    } catch (e) { if (e && e.name === 'AbortError') return; }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = 'tellmemore-story.png';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    toast('Image saved. Post it to your story with the link.');
-  }, 'image/png');
+function dataUrlToFile(dataUrl, name) {
+  try {
+    const bin = atob(dataUrl.split(',')[1]);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new File([arr], name, { type: 'image/png' });
+  } catch { return null; }
+}
+
+// In-app browsers (Instagram, Facebook, TikTok) cannot share or download a file.
+function isInAppBrowser() {
+  return /FBAN|FBAV|Instagram|BytedanceWebview|musical_ly|Line\//.test(navigator.userAgent);
+}
+
+// 1) copy the link first, so it is ready to paste into Instagram's Link sticker;
+// 2) open the share sheet with the image; 3) if that cannot work, show the image to long-press.
+// Everything before navigator.share is synchronous so the tap still counts as the user's gesture.
+function shareStoryCard(variant = 'result') {
+  const c = drawStoryCard(variant);
+  if (!c) { toast('Nothing to share yet.'); return; }
+  trackEvent('story_card_created', { metadata: { variant } });
+  const url = S.shareUrl || '';
+  copyText(url).then(ok => {
+    if (ok) { toast('Link copied — add it with the Link sticker', 4000); trackEvent('link_copied', { metadata: { via: 'story', variant } }); }
+  });
+  const dataUrl = c.toDataURL('image/png');
+  const file = dataUrlToFile(dataUrl, 'tellmemore-story.png');
+  let canFile = false;
+  try { canFile = !!(file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })); } catch {}
+  if (canFile && !isInAppBrowser()) {
+    navigator.share({ files: [file] })
+      .then(() => trackEvent('story_shared', { metadata: { variant } }))
+      .catch(e => { if (!e || e.name !== 'AbortError') showStoryOverlay(dataUrl, variant); });
+    return;
+  }
+  showStoryOverlay(dataUrl, variant);
+}
+
+function closeStoryOverlay() {
+  const o = document.getElementById('story-overlay'); if (o) o.remove();
+}
+
+function showStoryOverlay(dataUrl, variant) {
+  trackEvent('story_overlay_shown', { metadata: { variant } });
+  closeStoryOverlay();
+  const o = document.createElement('div');
+  o.id = 'story-overlay'; o.className = 'story-overlay';
+  o.innerHTML = `
+<div class="story-ov-inner">
+  <p class="h2" style="text-align:center">Long-press to save</p>
+  <img src="${dataUrl}" alt="Your story image">
+  <ol class="story-steps">
+    <li>Long-press the image and save it (or tap Download).</li>
+    <li>Post it to your Instagram Story.</li>
+    <li>Add the Link sticker and paste your link. We already copied it.</li>
+  </ol>
+  <button class="btn btn-primary" data-ov="copy">Copy my link again</button>
+  <a class="btn btn-secondary" data-ov="dl" href="${dataUrl}" download="tellmemore-story.png">Download image</a>
+  <button class="btn btn-ghost" data-ov="close">Close</button>
+</div>`;
+  o.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-ov]');
+    if (!b) { if (ev.target === o) closeStoryOverlay(); return; }
+    if (b.dataset.ov === 'close') closeStoryOverlay();
+    if (b.dataset.ov === 'copy') copyText(S.shareUrl || '').then(ok => {
+      toast(ok ? 'Link copied — add it with the Link sticker' : 'Copy failed — copy the link from the page.', 3500);
+      if (ok) trackEvent('link_copied', { metadata: { via: 'overlay', variant } });
+    });
+  });
+  document.body.appendChild(o);
 }
 
 // ─── API ACTIONS ──────────────────────────────────────────────────────────────
@@ -1062,22 +1311,58 @@ async function handleCreateProfile() {
   if (btn) { btn.disabled = true; btn.textContent = 'Creating...'; }
 
   S.email = email;
+  const ok = await createProfile();
+  if (ok) { S.selfReturn = 'create_link'; S.screen = 'create_self_intro'; render(); }
+  else if (ok === false && btn) { btn.disabled = false; btn.textContent = 'Create my profile'; }
+}
+
+// One call for both create flows. The responder's sessionId goes with it, so the server
+// can credit the referral to the profile they just answered.
+// Returns true on success, null when it moved to another screen, false on error.
+async function createProfile() {
   try {
     const data = await apiFetch('/api/profile', {
       method: 'POST',
-      body: JSON.stringify({ name: S.name, mode: S.mode, email: S.email, birthYear: S.birthYear, language: S.language, sessionId: S.sessionId })
+      body: JSON.stringify({ name: S.name, mode: S.mode || 'friends', email: S.email, birthYear: S.birthYear, language: S.language, sessionId: S.sessionId })
     });
     S.profileId  = data.profileId;
     S.slug       = data.slug;
     S.shareId    = data.shareId;
     S.shareUrl   = data.shareUrl;
     S.respondUrl = data.respondUrl;
-    S.screen = 'create_link'; render();
+    S.selfSaved  = false;
+    S.selfQuestions = [];
+    S.result     = null;
+    return true;
   } catch (e) {
-    if (/already has a profile/.test(e.message || '')) { S.screen = 'return_sent'; render(); return; }
+    if (/already has a profile/.test(e.message || '')) { S.screen = 'return_sent'; render(); return null; }
     toast(e.message || 'Could not create profile. Try again.');
-    if (btn) { btn.disabled = false; btn.textContent = 'Create my profile'; }
+    return false;
   }
+}
+
+// Responder's one-screen "Your turn": same API as the normal create flow, Social mode.
+async function handleYourTurn() {
+  const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  const name = val('inp-yt-name');
+  const birth = val('inp-yt-birth');
+  const email = val('inp-yt-email').toLowerCase();
+  const adult = document.getElementById('chk-yt-18');
+  if (name.length < 2) { toast('Please enter your first name.'); return; }
+  const y = parseInt(birth, 10), now = new Date().getFullYear();
+  if (!y || y < 1900 || y > now) { toast('Please enter your birth year.'); return; }
+  if (now - y < 18) { toast('TellMeMore is for people aged 18 and over.'); return; }
+  if (!email || !email.includes('@')) { toast('Please enter a valid email address.'); return; }
+  if (!adult || !adult.checked) { toast('Please confirm you are 18 or older.'); return; }
+  const btn = document.getElementById('btn-your-turn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Creating...'; }
+  S.name = name; S.birthYear = birth; S.email = email; S.mode = 'friends';
+  const ok = await createProfile();
+  if (ok) {
+    trackEvent('your_turn_submitted');
+    S.respondingTo = null; S.doneInfo = null; S.answers = {};
+    S.screen = 'create_link'; render();
+  } else if (ok === false && btn) { btn.disabled = false; btn.textContent = 'Get my link \u2192'; }
 }
 
 async function handleSendMagic() {
@@ -1123,6 +1408,7 @@ async function submitResponse() {
     });
     S.doneInfo = { count: out.count, unlockAt: out.unlockAt, yourRead: out.yourRead };
     S.screen = 'respond_done'; render();
+    trackEvent('your_turn_viewed');
   } catch (e) {
     toast(e.message || 'Could not submit. Please try again.');
     S.screen = 'respond_optional'; render();
@@ -1133,6 +1419,7 @@ async function loadResults() {
   try {
     const data = await apiFetch(`/api/results/${S.profileId}`);
     S.result = data.result;
+    if (S.result && S.result.selfGuessed) S.selfSaved = true;
     if (data.profile) {
       S.name    = data.profile.name;
       S.shareId = data.profile.shareId;

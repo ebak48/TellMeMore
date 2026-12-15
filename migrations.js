@@ -115,6 +115,12 @@ const MIGRATIONS = [
   }},
   { version:6, name:'users_notify', up(db) {
     addColumn(db,'users','notify','INTEGER DEFAULT 1');
+  }},
+  // v7 (viral round 1): the owner's own guess ("guess yourself first"). JSON of {qid:optId}.
+  // Never a response: not counted, not in results, notifications or OG images.
+  // DELETE /api/me removes it with the profile row.
+  { version:7, name:'profiles_self_answers', up(db) {
+    addColumn(db,'profiles','self_answers','TEXT');
   }}
 ];
 
