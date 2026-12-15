@@ -586,6 +586,7 @@ function renderCreateLink() {
       <div class="link-text">${esc(url)}</div>
       <button class="link-copy" id="btn-copy-link" data-action="copy-link">Copy</button>
     </div>
+    ${whatsappButton('margin-top:.25rem')}
     <button class="btn btn-secondary" data-action="share-link" style="margin-top:.25rem">&#x2197; Share link</button>
   </div>
 
@@ -633,6 +634,27 @@ function renderCreateSelf() {
     `<button class="btn btn-ghost" data-action="self-skip">Skip</button>`);
 }
 
+// Option order: shuffled once per browser session and question, so no option wins by being
+// first (board 4: position bias), and the order stays the same when the screen re-renders.
+function optionOrder(q) {
+  let h = 2166136261;
+  for (const ch of String(S.sessionId) + '|' + q.id) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  const a = q.options.slice();
+  for (let i = a.length - 1; i > 0; i--) { h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0; const j = h % (i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+// WhatsApp: in Turkey the first ask usually goes by WhatsApp, one friend or group at a time.
+// The owner's own message with their own link; they can edit it before sending.
+function whatsappHref() {
+  const url = withSrc(S.shareUrl || '', 'wa');
+  return 'https://wa.me/?text=' + encodeURIComponent(`Be honest: how do you see me? 7 quick taps, anonymous (18+). ${url}`);
+}
+function whatsappButton(style = '') {
+  if (!S.shareUrl) return '';
+  return `<a class="btn btn-secondary" href="${esc(whatsappHref())}" target="_blank" rel="noopener" data-action="whatsapp" style="text-decoration:none;text-align:center;display:block;${style}">Ask on WhatsApp</a>`;
+}
+
 // Shared by the responder flow and the self-guess flow.
 function renderQuestionScreen(q, idx, total, sel, kicker, notice, extra = '') {
   const pct = (idx / total * 100).toFixed(0);
@@ -648,7 +670,7 @@ function renderQuestionScreen(q, idx, total, sel, kicker, notice, extra = '') {
   ${kicker ? `<p class="label" style="margin-top:.25rem">${kicker}</p>` : ''}
   <p class="h2" style="margin-top:.5rem">${esc(q.text)}</p>
   <div id="options-list">
-    ${q.options.map(o => `
+    ${optionOrder(q).map(o => `
     <button class="option ${sel === o.id ? 'selected' : ''}" data-option="${esc(o.id)}" data-qid="${esc(q.id)}">
       ${esc(o.text)}
     </button>`).join('')}
@@ -904,7 +926,8 @@ function renderResults() {
       <button class="link-copy" id="btn-copy-results" data-action="copy-link">Copy</button>
     </div>
     ${tier === 'locked' ? `
-    <button class="btn btn-primary" data-action="story-invite" style="margin-top:.75rem">Post to your Instagram Story</button>
+    <button class="btn btn-primary" data-action="story-invite" style="margin-top:.75rem">${n > 0 ? `Post again: ${UNLOCK_AT - n} more to unlock` : 'Post to your Instagram Story'}</button>
+    ${whatsappButton('margin-top:.5rem')}
     <button class="btn btn-secondary" data-action="share-link" style="margin-top:.5rem">&#x2197; Share link</button>` : `
     <button class="btn btn-primary" data-action="share-link" style="margin-top:.75rem">&#x2197; Share for more responses</button>
     ${r.primary ? `<button class="btn btn-secondary" data-action="story-result" style="margin-top:.5rem">Share as story image</button>` : ''}`}
@@ -965,6 +988,7 @@ function renderResults() {
     <div class="result-card-body">${esc(r.tertiary.text)}</div>
     ${renderSignalBar(r.tertiary.score)}
   </div>` : ''}
+  ${renderAgree(r.agree)}
   ${r.blindSpot ? `
   <div class="result-card">
     <div class="result-card-head">Blind spot: a strength you underplay</div>
@@ -972,6 +996,8 @@ function renderResults() {
     <div class="result-card-body">${esc(r.blindSpot.text)}</div>
   </div>` : ''}
   ` : ''}
+
+  ${tier !== 'locked' ? `<p class="small" style="text-align:center;color:var(--muted)">A mirror, not a test: this shows patterns in what your friends picked, not a diagnosis.</p>` : ''}
 
   ${renderRounds(r)}
 
@@ -993,6 +1019,22 @@ function renderResults() {
     <a href="/terms" style="color:var(--dim);text-decoration:none">Terms</a>
   </p>
 </div>`;
+}
+
+// What friends agree on (owner only, full result only). The server sends the statements that
+// at least 3 of the round's first 5 answers picked, never counts. Withdrawn: one of those 5
+// was hidden, so the card is off for the rest of the round (it is never recomputed).
+function renderAgree(a) {
+  if (!a) return '';
+  if (a.withdrawn) return `
+  <div class="card"><p class="small">You hid one of the first five answers, so "What your friends agree on" is off for this round. It comes back in the next round.</p></div>`;
+  if (!a.items || !a.items.length) return '';
+  return `
+  <div class="result-card">
+    <div class="result-card-head">What your friends agree on</div>
+    ${a.items.map(x => `<p class="body" style="color:var(--text);margin-bottom:.5rem">&#x201C;${esc(x.text)}&#x201D;</p>`).join('')}
+    <p class="small" style="margin-top:.25rem">Most of your first five friends picked these. Nobody's single answer is shown.</p>
+  </div>`;
 }
 
 // Words instead of a percentage ("only 38%?" deflated a primary signal). The fill stays.
@@ -1141,6 +1183,7 @@ function handleClick(e) {
       break;
 
     case 'story-invite': shareStoryCard('invite'); break;
+    case 'whatsapp': trackEvent('whatsapp_clicked', { metadata: { screen: S.screen } }); break;
     case 'story-result': shareStoryCard('result'); break;
     case 'story-gap':    shareStoryCard('gap');    break;
 
@@ -1326,6 +1369,8 @@ function preloadStoryArt() {
   tryNext();
 }
 
+// Answers needed for the first signal (server: UNLOCK_THRESHOLDS.first_signals).
+const UNLOCK_AT = 3;
 const STORY_SANS = "-apple-system, 'Helvetica Neue', 'Segoe UI', Roboto, sans-serif";
 const STORY_MONO = "ui-monospace, 'SF Mono', Menlo, Consolas, monospace";
 
@@ -1480,7 +1525,10 @@ function drawStoryCard(variant = 'result') {
 
   if (variant === 'invite') {
     const rnd = (r && r.round) || 1;
-    spaced(rnd > 1 ? `ROUND ${rnd}` : 'BE HONEST', 720, 38, 500, '#9b8cff', 0.3);
+    // Real progress from the server (1 or 2 answers so far): "1 ANSWERED · 2 TO GO". Never shown
+    // at 0, never invented. Otherwise ROUND n, or BE HONEST.
+    const got = r && r.tier === 'locked' && r.responseCount > 0 && r.responseCount < UNLOCK_AT ? r.responseCount : 0;
+    spaced(got ? `${got} ANSWERED · ${UNLOCK_AT - got} TO GO` : rnd > 1 ? `ROUND ${rnd}` : 'BE HONEST', 720, 38, 500, '#9b8cff', 0.3);
     const size = fit(['HOW DO YOU', 'REALLY', 'SEE ME?'], 128, 300);
     const step = Math.round(140 * size / 128);
     line('HOW DO YOU', 850, size, 300, '#e8e6f0');
