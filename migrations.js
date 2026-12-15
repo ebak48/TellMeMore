@@ -126,6 +126,19 @@ const MIGRATIONS = [
   // Claimed with UPDATE ... WHERE nudged_at IS NULL before sending, so it is sent once per profile.
   { version:8, name:'profiles_nudged_at', up(db) {
     addColumn(db,'profiles','nudged_at','INTEGER');
+  }},
+  // v9 (viral round 3): rounds ("ask again, has anything changed?").
+  // Every count and result reads only the current round's responses (responses.round =
+  // profiles.round). A closed round keeps only its primary label and count in past_rounds
+  // (JSON). round_nudged = the last round whose "a week later" email was sent.
+  // Existing rows become round 1 through the column defaults.
+  { version:9, name:'rounds', up(db) {
+    addColumn(db,'profiles','round','INTEGER DEFAULT 1');
+    addColumn(db,'profiles','round_started_at','INTEGER');
+    addColumn(db,'profiles','past_rounds','TEXT');
+    addColumn(db,'profiles','round_nudged','INTEGER');
+    addColumn(db,'responses','round','INTEGER DEFAULT 1');
+    safeCreateIndex(db,'idx_responses_profile_round','responses','profile_id,round');
   }}
 ];
 

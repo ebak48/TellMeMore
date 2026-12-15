@@ -89,6 +89,26 @@ function selfReadFor(profile){
   try{ const p=computeResult([{answers:profile.self_answers}]).primary; return p||null; }catch{ return null; }
 }
 
+// ── ROUNDS ───────────────────────────────────────────────────────────────────
+// A profile collects answers in rounds. Everything the owner or the public can see (results,
+// counts, preview images, notifications, the self-guess lock, hiding) reads only the current
+// round, so the 3-answer floor holds per round and rounds are never combined.
+const ROUND_DAYS = 7, MAX_ROUNDS = 12;
+function curRound(p){ return (p && p.round) || 1; }
+function roundRows(profileId, round, cols='answers'){
+  return db.prepare(`SELECT ${cols} FROM responses WHERE profile_id=? AND round=? AND hidden=0 ORDER BY created_at`).all(profileId, round);
+}
+function roundCount(profileId, round){
+  return db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND round=? AND hidden=0').get(profileId, round).n;
+}
+function roundEligibleAt(p){
+  if(curRound(p)>=MAX_ROUNDS)return null;
+  return (p.round_started_at||p.created_at)+ROUND_DAYS*864e5;
+}
+function pastRoundsOf(p){
+  try{ const a=JSON.parse(p.past_rounds||'[]'); return Array.isArray(a)?a:[]; }catch{ return []; }
+}
+
 // ── IN-MEMORY RATE LIMITER ────────────────────────────────────────────────────
 const _rl = new Map();
 setInterval(()=>{ const now=Date.now(); for(const[k,r]of _rl) if(now>r.reset+120000)_rl.delete(k); },300000);
@@ -177,7 +197,7 @@ function notifyOwner(profile, count){
              : `${count} people have answered.`;
   const off=offLink(u.id);
   const html=`<div style="font-family:monospace;line-height:1.6">
-    <p>${count} people answered about you on TellMeMore. ${what}</p>
+    <p>${count} people answered about you on TellMeMore${curRound(profile)>1?` (round ${curRound(profile)})`:''}. ${what}</p>
     <p><a href="${loginLink(u.id,profile.id,72)}">See your results</a> (tap to open, works for 72 hours)</p>
     <p style="color:#888;font-size:12px">You get this at 3, 4, 5, 10, 25 and 50 answers. <a href="${off}">Stop these emails</a>.</p></div>`;
   sendEmail(u.email,`${count} people answered about you`,html).catch(()=>{});
@@ -194,10 +214,10 @@ function nudgeStuckProfiles(now=Date.now()){
   let sent=0;
   try{
     const H=3600000;
-    const rows=db.prepare(`SELECT p.id,p.user_id,u.email FROM profiles p JOIN users u ON u.id=p.user_id
+    const rows=db.prepare(`SELECT p.id,p.user_id,p.round,u.email FROM profiles p JOIN users u ON u.id=p.user_id
       WHERE p.nudged_at IS NULL AND p.created_at<=? AND p.created_at>=? AND COALESCE(u.notify,1)<>0`).all(now-26*H,now-32*H);
     for(const p of rows){
-      const n=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND hidden=0').get(p.id).n;
+      const n=roundCount(p.id,curRound(p));
       if(n>=UNLOCK_THRESHOLDS.first_signals||!p.email)continue;
       if(db.prepare('UPDATE profiles SET nudged_at=? WHERE id=? AND nudged_at IS NULL').run(now,p.id).changes!==1)continue;
       const left=UNLOCK_THRESHOLDS.first_signals-n;
@@ -212,7 +232,33 @@ function nudgeStuckProfiles(now=Date.now()){
   }catch(e){console.error('[NUDGE]',e.message);}
   return sent;
 }
-setInterval(()=>nudgeStuckProfiles(),NUDGE_INTERVAL_MS).unref();
+// "A week later" email: once per round, when a new round can first be started
+// (≥5 visible answers in the current round and 7 days since it began). Respects the opt-out.
+function nudgeRoundEligible(now=Date.now()){
+  if(!db)return 0;
+  let sent=0;
+  try{
+    const rows=db.prepare(`SELECT p.id,p.user_id,p.round,u.email FROM profiles p JOIN users u ON u.id=p.user_id
+      WHERE COALESCE(p.round_nudged,0)<COALESCE(p.round,1) AND COALESCE(p.round,1)<? AND COALESCE(p.round_started_at,p.created_at)<=?
+      AND COALESCE(u.notify,1)<>0`).all(MAX_ROUNDS,now-ROUND_DAYS*864e5);
+    for(const p of rows){
+      const r=curRound(p);
+      const rr=roundRows(p.id,r);
+      if(rr.length<UNLOCK_THRESHOLDS.unlocked||!p.email)continue;
+      const prim=computeResult(rr).primary; if(!prim)continue;
+      if(db.prepare('UPDATE profiles SET round_nudged=? WHERE id=? AND COALESCE(round_nudged,0)<?').run(r,p.id,r).changes!==1)continue;
+      const html=`<div style="font-family:monospace;line-height:1.6">
+    <p>A week ago your friends saw you as ${esc(prim.label)}. Ask again: has anything changed? Round ${r+1} starts at 0 answers, same link.</p>
+    <p><a href="${loginLink(p.user_id,p.id,72)}">Open my results</a> (tap to open, works for 72 hours)</p>
+    ${MAIL_P}<a href="${offLink(p.user_id)}">Stop these emails</a>.</p></div>`;
+      sendEmail(p.email,`A week later: do your friends still see you as ${prim.label}?`,html).catch(()=>{});
+      track('round_nudged',{profileId:p.id,metadata:{round:r}});
+      sent++;
+    }
+  }catch(e){console.error('[ROUND-NUDGE]',e.message);}
+  return sent;
+}
+setInterval(()=>{ nudgeStuckProfiles(); nudgeRoundEligible(); },NUDGE_INTERVAL_MS).unref();
 
 // ── ANALYTICS ─────────────────────────────────────────────────────────────────
 function track(event,fields={}){
@@ -237,7 +283,7 @@ function track(event,fields={}){
 const OG_DIR = path.join(__dirname,'og');
 function ogImageFor(profile){
   if(!profile)return `${BASE_URL}/og/default.png`;
-  const rows=db.prepare('SELECT answers FROM responses WHERE profile_id=? AND hidden=0').all(profile.id);
+  const rows=roundRows(profile.id,curRound(profile));
   if(rows.length>=UNLOCK_THRESHOLDS.first_signals){
     try{ const p=computeResult(rows).primary; if(p&&SIGNALS[p.signal]) return `${BASE_URL}/og/${p.signal}.png`; }catch(e){}
   }
@@ -335,11 +381,11 @@ function renderPrivacyPage(){
 <li>Technical data: a random session ID, a salted hash of your IP address (for rate limiting and abuse prevention), browser user-agent, and usage events linked to the profile and session IDs</li>
 </ul>
 <h2>Emails</h2>
-<p>We email owners: a welcome email with their share link and a login link when they create a profile; a login link when asked; a short note when 3, 4, 5, 10, 25 or 50 people have answered; and one reminder about a day after creating a profile if fewer than 3 people have answered. Every email after you sign up has a link to stop them. No marketing email.</p>
+<p>We email owners: a welcome email with their share link and a login link when they create a profile; a login link when asked; a short note when 3, 4, 5, 10, 25 or 50 people have answered; one reminder about a day after creating a profile if fewer than 3 people have answered; and one note when a new round can start. Every email after you sign up has a link to stop them. No marketing email.</p>
 <h2>Legal basis</h2>
 <p>Owners: to provide the service you asked for. Responders and technical data: our legitimate interest in running the service safely and preventing abuse.</p>
 <h2>Anonymity</h2>
-<p>Owners see only patterns combined from at least 3 responses, never an individual answer or who gave it. The hashed IP and session ID are stored and could be disclosed if the law requires it. A hash is not a guarantee of anonymity.</p>
+<p>Owners see only patterns combined from at least 3 responses in the same round, never an individual answer or who gave it. When an owner starts a new round, the old round keeps only its top signal and its number of answers; rounds are never combined. The hashed IP and session ID are stored and could be disclosed if the law requires it. A hash is not a guarantee of anonymity.</p>
 <h2>Who processes data</h2>
 <p>Hosting: Railway. Email delivery: Resend (United States). Data may be stored or processed outside Turkey and the EU. We do not use advertising networks, external fonts or trackers, and we never sell data.</p>
 <h2>Retention</h2>
@@ -361,7 +407,7 @@ function renderTermsPage(){
 <h2>Eligibility</h2><p>You must be at least 18 years old to create a profile or answer questions.</p>
 <h2>Your own profile only</h2><p>Create a profile only about yourself. Profiles about another person will be removed. To report one, email privacy@tellmemore.app with the link.</p>
 <h2>Acceptable use</h2><p>Do not use TellMeMore to harass, target, or harm others. Profiles created to gather coordinated negative responses about a specific person violate these terms and will be removed.</p>
-<h2>Anonymity and responses</h2><p>Responses are submitted without identity. Profile owners see aggregated signals from at least 3 responses, never individual answers. Owners can hide any response from their result.</p>
+<h2>Anonymity and responses</h2><p>Responses are submitted without identity. Profile owners see aggregated signals from at least 3 responses in the same round, never individual answers. Owners can hide any response from their result.</p>
 <h2>No guaranteed accuracy</h2><p>Results represent the aggregated perception of respondents, not objective fact or psychological assessment. TellMeMore is not a clinical tool.</p>
 <h2>Data</h2><p>See our <a href="/privacy">Privacy Policy</a>.</p>
 </body></html>`;
@@ -382,6 +428,10 @@ function weekStart(ts){
   const d=new Date(ts); const day=(d.getUTCDay()+6)%7; // Monday=0
   return Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()-day);
 }
+// Rounds: cohort maths counts answers from all rounds. c = conversions ÷ answers, and
+// conversions (referrals) are not tied to a round, so answers must not be either;
+// K = avgR × c = conversions per owner is the same either way. "3 in 48h" is round 1 by
+// construction (a round 2 opens after 7 days). Admin only, aggregates only.
 function computeCohorts(weeks=12, now=Date.now()){
   const day=864e5;
   const since=weekStart(now)-(weeks-1)*7*day;
@@ -469,12 +519,13 @@ function renderAdminPage(){
   const refT=db.prepare('SELECT COUNT(*) AS n FROM referrals').get().n;
   const story=db.prepare("SELECT COUNT(*) AS n FROM analytics WHERE event IN ('story_card_created')").get().n;
   const selfG=db.prepare("SELECT COUNT(*) AS n FROM profiles WHERE self_answers IS NOT NULL").get().n;
+  const rounds2=db.prepare("SELECT COUNT(*) AS n FROM profiles WHERE COALESCE(round,1)>1").get().n;
 
   // LD-05: profile distribution by tier (locked/first_signals/emerging/unlocked)
-  const profilesAt0  =db.prepare('SELECT COUNT(*) AS n FROM (SELECT p.id FROM profiles p LEFT JOIN responses r ON r.profile_id=p.id AND r.hidden=0 GROUP BY p.id HAVING COUNT(r.id)=0)').get().n;
-  const profilesAt1  =db.prepare('SELECT COUNT(*) AS n FROM (SELECT p.id FROM profiles p JOIN responses r ON r.profile_id=p.id AND r.hidden=0 GROUP BY p.id HAVING COUNT(r.id) BETWEEN 1 AND 2)').get().n;
-  const profilesAt3  =db.prepare('SELECT COUNT(*) AS n FROM (SELECT p.id FROM profiles p JOIN responses r ON r.profile_id=p.id AND r.hidden=0 GROUP BY p.id HAVING COUNT(r.id) BETWEEN 3 AND 4)').get().n;
-  const profilesAt5  =db.prepare('SELECT COUNT(*) AS n FROM (SELECT p.id FROM profiles p JOIN responses r ON r.profile_id=p.id AND r.hidden=0 GROUP BY p.id HAVING COUNT(r.id) >= 5)').get().n;
+  const profilesAt0  =db.prepare('SELECT COUNT(*) AS n FROM (SELECT p.id FROM profiles p LEFT JOIN responses r ON r.profile_id=p.id AND r.hidden=0 AND r.round=COALESCE(p.round,1) GROUP BY p.id HAVING COUNT(r.id)=0)').get().n;
+  const profilesAt1  =db.prepare('SELECT COUNT(*) AS n FROM (SELECT p.id FROM profiles p JOIN responses r ON r.profile_id=p.id AND r.hidden=0 AND r.round=COALESCE(p.round,1) GROUP BY p.id HAVING COUNT(r.id) BETWEEN 1 AND 2)').get().n;
+  const profilesAt3  =db.prepare('SELECT COUNT(*) AS n FROM (SELECT p.id FROM profiles p JOIN responses r ON r.profile_id=p.id AND r.hidden=0 AND r.round=COALESCE(p.round,1) GROUP BY p.id HAVING COUNT(r.id) BETWEEN 3 AND 4)').get().n;
+  const profilesAt5  =db.prepare('SELECT COUNT(*) AS n FROM (SELECT p.id FROM profiles p JOIN responses r ON r.profile_id=p.id AND r.hidden=0 AND r.round=COALESCE(p.round,1) GROUP BY p.id HAVING COUNT(r.id) >= 5)').get().n;
 
   const top=db.prepare('SELECT p.share_id,COUNT(r.id) cnt FROM profiles p LEFT JOIN responses r ON r.profile_id=p.id AND r.hidden=0 GROUP BY p.id ORDER BY cnt DESC LIMIT 10').all();
   const events=db.prepare('SELECT event,COUNT(*) n FROM analytics WHERE created_at>? GROUP BY event ORDER BY n DESC').all(now-week);
@@ -515,7 +566,7 @@ ${renderKGauge()}
 ${modeSplit.map(r=>m(r.nm+' profiles',r.n)).join('')}
 </tbody></table>
 
-<h2>Unlock funnel (LD-05: locked / first_signals / emerging / unlocked)</h2>
+<h2>Unlock funnel, current round (LD-05: locked / first_signals / emerging / unlocked)</h2>
 <table><tbody>
 ${m('0 responses (locked)',profilesAt0)}
 ${m('1-2 responses (first signals)',profilesAt1)}
@@ -530,6 +581,7 @@ ${m('Result views',rv)}
 ${m('Re-shares after result',shAR)}
 ${m('Story cards made',story)}
 ${m('Owners who guessed themselves',selfG)}
+${m('Profiles in round 2 or later',rounds2)}
 ${m('Total referrals tracked',refT)}
 ${m('Referral → new profile conversions',conv)}
 </tbody></table>
@@ -611,7 +663,7 @@ const server=http.createServer(async(req,res)=>{
       const sid=sanitize(pathname.slice(3),20);
       const profile=db.prepare('SELECT * FROM profiles WHERE share_id=?').get(sid);
       if(!profile)return html(res,'<body style="background:#0f0f13;color:#e8e6f0;font-family:monospace;padding:2rem">Profile not found.</body>',404);
-      const rCount=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND hidden=0').get(profile.id).n;
+      const rCount=roundCount(profile.id,curRound(profile));
       const qsrc=parsed.searchParams.get('src'); const src=(qsrc==='story'||qsrc==='link')?qsrc:null; // whitelist
       track('teaser_viewed',{profileId:profile.id,platform:sanitize(req.headers['user-agent']||'',100),metadata:src?{src}:null});
       return html(res,renderSharePage(profile,rCount,src));
@@ -799,13 +851,39 @@ const server=http.createServer(async(req,res)=>{
       const body=await parseBody(req,4096);
       const profile=db.prepare('SELECT * FROM profiles WHERE id=?').get(sess.profileId);
       if(!profile)return err(res,'Profile not found.',404);
-      const n=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=?').get(profile.id).n; // hidden rows count too: hiding must not re-open the guess
+      const n=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND round=?').get(profile.id,curRound(profile)).n; // current round; hidden rows count too: hiding must not re-open the guess
       if(n>=UNLOCK_THRESHOLDS.first_signals)return err(res,'Your guess is locked once friends\' answers start to show.',409);
       const va=validateAnswers(getQuestionsForMode(profile.mode),body.answers||{});
       if(va.error)return err(res,va.error);
       db.prepare('UPDATE profiles SET self_answers=? WHERE id=?').run(JSON.stringify(va.safe),profile.id);
       track('self_guess_saved',{profileId:profile.id,userId:sess.userId});
       return json(res,{ok:true});
+    }
+
+    // ── API: START A NEW ROUND (owner only) ─────────────────────────────────
+    // Allowed when the current round has ≥5 visible answers and began ≥7 days ago, at most
+    // 12 rounds. The closed round keeps only its primary label and count. The count starts
+    // again at 0 and the self guess resets (it is never counted either way).
+    if(method==='POST'&&pathname==='/api/round'){
+      const sess=validateSession(getSession(req));
+      if(!sess)return err(res,'Not authenticated.',401);
+      if(!rateLimit(`round:${sess.profileId}`,5,3600000))return err(res,'Too many requests. Try again later.',429);
+      const profile=db.prepare('SELECT * FROM profiles WHERE id=?').get(sess.profileId);
+      if(!profile)return err(res,'Profile not found.',404);
+      const r=curRound(profile);
+      if(r>=MAX_ROUNDS)return err(res,'This profile has reached the last round.',409);
+      const rows=roundRows(profile.id,r);
+      if(rows.length<UNLOCK_THRESHOLDS.unlocked)return err(res,`A new round opens once ${UNLOCK_THRESHOLDS.unlocked} people have answered this round.`,409);
+      const at=roundEligibleAt(profile), now=Date.now();
+      if(now<at)return err(res,`A new round opens on ${new Date(at).toISOString().slice(0,10)}.`,409);
+      const prim=computeResult(rows).primary;
+      if(!prim)return err(res,'No result to save for this round yet.',409);
+      const past=pastRoundsOf(profile);
+      past.push({round:r,signal:prim.signal,label:prim.label,n:rows.length,closedAt:now});
+      const ch=db.prepare('UPDATE profiles SET round=?,round_started_at=?,self_answers=NULL,past_rounds=? WHERE id=? AND COALESCE(round,1)=?').run(r+1,now,JSON.stringify(past),profile.id,r).changes;
+      if(ch!==1)return err(res,'The round already changed. Reload.',409);
+      track('round_started',{profileId:profile.id,userId:sess.userId,metadata:{round:r+1}});
+      return json(res,{ok:true,round:r+1});
     }
 
     // ── API: RESULTS ──────────────────────────────────────────────────────────
@@ -816,7 +894,8 @@ const server=http.createServer(async(req,res)=>{
       if(sess.profileId!==profileId)return err(res,'Forbidden.',403);
       const profile=db.prepare('SELECT * FROM profiles WHERE id=?').get(profileId);
       if(!profile)return err(res,'Profile not found.',404);
-      const rows=db.prepare('SELECT id,answers,created_at FROM responses WHERE profile_id=? AND hidden=0 ORDER BY created_at').all(profileId);
+      const round=curRound(profile);
+      const rows=roundRows(profileId,round,'id,answers,created_at'); // current round only, never combined
       const result=computeResult(rows);
       // Owner sees only id + day of each response, never its answers, so they can hide spam.
       result.responses=rows.map((r,i)=>({id:r.id,n:i+1,day:new Date(r.created_at).toISOString().slice(0,10)}));
@@ -842,6 +921,12 @@ const server=http.createServer(async(req,res)=>{
           if(result.tier!=='first_signals')result.selfRead.text=s.text;
         }
       }
+      // Rounds: the current round number, closed rounds as label + count only, and when the
+      // next round can start (needs ≥5 visible answers in this round and 7 days).
+      result.round=round;
+      result.pastRounds=pastRoundsOf(profile).map(x=>({round:x.round,label:x.label,n:x.n}));
+      result.roundEligibleAt=roundEligibleAt(profile);
+      result.roundEligible=!!(result.roundEligibleAt&&rows.length>=UNLOCK_THRESHOLDS.unlocked&&Date.now()>=result.roundEligibleAt);
       track('result_viewed',{profileId,userId:sess.userId,language:profile.language});
       // v4.2 P1: normalizeMode on result response
       return json(res,{profile:{name:profile.name,mode:normalizeMode(profile.mode),shareId:profile.share_id,slug:profile.slug},result});
@@ -869,19 +954,21 @@ const server=http.createServer(async(req,res)=>{
       const safe=va.safe;
       // Per-profile rate limit: only applied after answers are validated as complete.
       if(!rateLimit(`resp:${hashIp(ip)}:${profileId}`,4,3600000))return err(res,'You have already responded to this profile recently.',429);
-      if(db.prepare('SELECT 1 FROM responses WHERE profile_id=? AND session_id=?').get(profileId,sessionId))return err(res,'You have already responded to this profile.',429);
-      const today=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND created_at>?').get(profileId,Date.now()-864e5).n;
+      const round=curRound(profile);
+      // De-dupe per round: the same browser session may answer again in a new round.
+      if(db.prepare('SELECT 1 FROM responses WHERE profile_id=? AND session_id=? AND round=?').get(profileId,sessionId,round))return err(res,'You have already responded to this profile.',429);
+      const today=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND created_at>?').get(profileId,Date.now()-864e5).n; // all rounds
       if(today>=40)return err(res,'This profile has reached today\'s response limit.',429);
       // v4.2 P2: optional_note stored in DB column (Option B — deliberate persistence).
       // LD-03: never shown raw to owner. Internal only. Included in delete behavior.
       const optNote=''; // free-text notes are no longer collected (panel round 1)
       const responseId=uid();
-      db.prepare('INSERT INTO responses(id,profile_id,session_id,answers,ref_profile_id,src,ip_hash,hidden,reported,optional_note,created_at)VALUES(?,?,?,?,?,?,?,0,0,?,?)').run(responseId,profileId,sessionId,JSON.stringify(safe),refProfId||null,src||null,hashIp(ip),optNote||null,Date.now());
+      db.prepare('INSERT INTO responses(id,profile_id,session_id,answers,ref_profile_id,src,ip_hash,hidden,reported,optional_note,round,created_at)VALUES(?,?,?,?,?,?,?,0,0,?,?,?)').run(responseId,profileId,sessionId,JSON.stringify(safe),refProfId||null,src||null,hashIp(ip),optNote||null,round,Date.now());
       if(refProfId){
         db.prepare('INSERT OR IGNORE INTO referrals(id,share_id,referrer_profile_id,responder_session,src,converted,created_at)VALUES(?,?,?,?,?,0,?)').run(uid(),profile.share_id,refProfId,sessionId,src||null,Date.now());
       }
       track('response_submitted',{profileId,sessionId,language:lang,metadata:src?{src}:null});
-      const count=db.prepare('SELECT COUNT(*) AS n FROM responses WHERE profile_id=? AND hidden=0').get(profileId).n;
+      const count=roundCount(profileId,round);
       notifyOwner(profile,count);
       // The responder's own read, computed only from their own answers.
       const own=computeResult([{answers:safe}]).primary;
@@ -895,6 +982,8 @@ const server=http.createServer(async(req,res)=>{
       const row=db.prepare('SELECT * FROM responses WHERE id=?').get(responseId);
       if(!row)return err(res,'Not found.',404);
       if(row.profile_id!==sess.profileId)return err(res,'Forbidden.',403);
+      const own=db.prepare('SELECT round FROM profiles WHERE id=?').get(sess.profileId);
+      if((row.round||1)!==curRound(own))return err(res,'Only answers in the current round can be hidden.',409);
       db.prepare('UPDATE responses SET hidden=1 WHERE id=?').run(responseId);
       return json(res,{ok:true});
     }
@@ -977,7 +1066,7 @@ const server=http.createServer(async(req,res)=>{
       const sid=sanitize(pathname.slice(4,pathname.length-4),20);
       const profile=db.prepare('SELECT * FROM profiles WHERE share_id=?').get(sid);
       if(!profile){res.writeHead(404);return res.end('Not found');}
-      const responseRows=db.prepare('SELECT answers FROM responses WHERE profile_id=? AND hidden=0 LIMIT 20').all(profile.id);
+      const responseRows=db.prepare('SELECT answers FROM responses WHERE profile_id=? AND round=? AND hidden=0 LIMIT 20').all(profile.id,curRound(profile));
       const rCount=responseRows.length;
       let sigKey=null,sigLabel=null,sigLabelTr=null;
       if(rCount>=UNLOCK_THRESHOLDS.first_signals){

@@ -858,7 +858,7 @@ function renderResults() {
   </div>
 
   <div>
-    <p class="label" style="margin-bottom:.375rem">${name}'s perception profile</p>
+    <p class="label" style="margin-bottom:.375rem">${name}'s perception profile${(r.round || 1) > 1 ? ` &#xB7; Round ${r.round}` : ''}</p>
     <p class="h2">${esc(tierLabels[tier] || 'Results')}</p>
     <p class="small" style="margin-top:.25rem">${n} response${n !== 1 ? 's' : ''} received</p>
   </div>
@@ -952,6 +952,8 @@ function renderResults() {
   </div>` : ''}
   ` : ''}
 
+  ${renderRounds(r)}
+
   ${(r.responses && r.responses.length) ? `
   <div class="card">
     <div class="label" style="margin-bottom:.5rem">Responses</div>
@@ -973,6 +975,33 @@ function renderResults() {
 }
 
 // Words instead of a percentage ("only 38%?" deflated a primary signal). The fill stays.
+// Rounds: "ask again" card once the next round can start, the date it opens otherwise
+// (only once this round is unlocked), and closed rounds as label + count only.
+function fmtDay(ts) {
+  try { return new Date(ts).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); } catch { return ''; }
+}
+function renderRounds(r) {
+  const cur = r.round || 1;
+  const past = r.pastRounds || [];
+  let ask = '';
+  if (r.roundEligible && r.primary) {
+    ask = `
+  <div class="card" style="display:flex;flex-direction:column;gap:.5rem">
+    <p class="h2">Ask again: has anything changed?</p>
+    <p class="body">Round ${cur + 1} starts at 0 answers. Round ${cur}: ${esc(r.primary.label)} (${r.responseCount} people) stays saved. Same link.</p>
+    <button class="btn btn-primary" data-action="start-round" data-next="${cur + 1}">Start round ${cur + 1}</button>
+  </div>`;
+  } else if (r.tier === 'unlocked' && r.roundEligibleAt) {
+    ask = `<p class="small" style="text-align:center">Round ${cur + 1} opens ${esc(fmtDay(r.roundEligibleAt))}</p>`;
+  }
+  const hist = past.length ? `
+  <div class="card">
+    <div class="label" style="margin-bottom:.5rem">Past rounds</div>
+    ${past.map(x => `<p class="small">Round ${esc(String(x.round))} &#xB7; ${esc(x.label)} &#xB7; ${esc(String(x.n))} people</p>`).join('')}
+  </div>` : '';
+  return ask + hist;
+}
+
 function renderSignalBar(score) {
   const v = Math.max(0, score || 0);
   const pct = Math.round(Math.min(1, v) * 100);
@@ -1118,6 +1147,15 @@ function handleClick(e) {
       break;
     }
 
+    case 'start-round': {
+      const next = el.dataset.next;
+      if (!confirm(`Start round ${next}? The count starts again at 0.`)) return;
+      apiFetch('/api/round', { method: 'POST' })
+        .then(() => { S.selfSaved = false; toast(`Round ${next} started. Same link.`); S.screen = 'results_loading'; render(); loadResults(); })
+        .catch(e => toast(e.message || 'Could not start a new round.'));
+      break;
+    }
+
     case 'delete-account':
       if (!confirm('Delete your profile and every response to it? This is permanent.')) return;
       apiFetch('/api/me', { method: 'DELETE' }).then(() => {
@@ -1255,7 +1293,8 @@ function drawStoryCard(variant = 'result') {
 
   if (variant === 'invite') {
     g.fillStyle = '#7a78a0'; g.font = font(300, 40);
-    g.fillText('BE HONEST', 540, 560);
+    const rnd = (S.result && S.result.round) || 1;
+    g.fillText(rnd > 1 ? `ROUND ${rnd}` : 'BE HONEST', 540, 560);
     const end = big(['HOW DO YOU', 'REALLY'], 720, 130);
     big(['SEE ME?'], end + 30, 130, 200, '#9b8cff');
     g.fillStyle = '#7c6af5'; g.font = font(300, 40);
