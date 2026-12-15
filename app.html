@@ -151,6 +151,15 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:1
 .story-steps{font-size:.8rem;color:var(--muted);line-height:1.7;padding-left:1.25rem}
 .story-ov-inner a.btn{display:block;text-align:center;text-decoration:none}
 
+/* ── LINK-STICKER HOW-TO (inline SVG, captions in HTML) ── */
+.howto{display:grid;grid-template-columns:repeat(3,minmax(0,96px));gap:12px;justify-content:center;margin:.25rem 0}
+.howto svg{width:100%;height:auto;display:block}
+.howto p{font-size:13px;color:var(--text);line-height:1.35;margin-top:.4rem;text-align:center}
+.howto b{color:var(--accent2);font-weight:500}
+.howto .pulse{animation:hpulse 1.6s ease-in-out infinite}
+@keyframes hpulse{0%,100%{opacity:1}50%{opacity:.4}}
+@media (prefers-reduced-motion:reduce){.howto .pulse{animation:none}}
+
 /* ── CHECKBOX ROW ── */
 .check-row{display:flex;gap:.6rem;align-items:flex-start;font-size:.8rem;color:var(--muted);line-height:1.5;cursor:pointer}
 .check-row input{width:18px;height:18px;margin-top:.1rem;accent-color:var(--accent);flex-shrink:0}
@@ -570,7 +579,8 @@ function renderCreateLink() {
 
   <div class="card" style="gap:.75rem;display:flex;flex-direction:column">
     <button class="btn btn-primary" data-action="story-invite">Post to your Instagram Story</button>
-    <p class="small" style="text-align:center">1. Tap above, pick Instagram &#x2192; Story &#xB7; 2. Add the Link sticker &#xB7; 3. Paste &#x2014; we already copied your link.</p>
+    <p class="small" style="text-align:center">1. Tap above, pick Instagram &#x2192; Story &#xB7; 2. Add the Link sticker &#xB7; 3. Paste the link and drop the sticker in the glowing box. We already copied your link.</p>
+    ${stickerHowTo()}
     <div class="label" style="margin-top:.25rem">Your share link</div>
     <div class="link-box">
       <div class="link-text">${esc(url)}</div>
@@ -1265,6 +1275,26 @@ function showConfirmStep() {
   S.screen = 'respond_optional'; render();
 }
 
+// ─── LINK-STICKER HOW-TO ─────────────────────────────────────────────────────
+// Three phones: tap the sticker icon, pick Link and paste, drop it in the glowing box.
+// Generic shapes only (no Instagram logo, glyph or gradient). The SVGs are decoration;
+// the HTML captions carry the meaning.
+function stickerHowTo() {
+  const phone = '<rect x="1.5" y="1.5" width="93" height="167" rx="14" fill="#0f0f13" stroke="#3d3a5a" stroke-width="2"/>';
+  const card = '<rect x="14" y="34" width="68" height="104" rx="6" fill="#16151e"/><circle cx="48" cy="58" r="13" fill="#7c6af5" opacity=".25"/><circle cx="48" cy="58" r="5" fill="#9b8cff"/><rect x="28" y="80" width="40" height="5" rx="2" fill="#e8e6f0" opacity=".7"/><rect x="34" y="90" width="28" height="5" rx="2" fill="#9b8cff"/>';
+  const svg = body => `<svg viewBox="0 0 96 170" aria-hidden="true" focusable="false">${phone}${body}</svg>`;
+  const p1 = svg(card + '<g fill="none" stroke="#9b8cff" stroke-width="2"><path d="M68 12h9l5 5v9a3 3 0 0 1-3 3H68a3 3 0 0 1-3-3V15a3 3 0 0 1 3-3z"/><path d="M77 12v5h5"/></g><circle class="pulse" cx="73.5" cy="20.5" r="15" fill="none" stroke="#9b8cff" stroke-width="1.5"/>');
+  let chips = '<rect x="14" y="24" width="68" height="10" rx="5" fill="#1e1c2a"/>';
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) if (r !== 1 || c !== 1) chips += `<rect x="${14 + c * 24}" y="${44 + r * 28}" width="20" height="22" rx="5" fill="#2a2840"/>`;
+  const p2 = svg(chips + '<rect class="pulse" x="33" y="67" width="30" height="32" rx="6" fill="#16151e" stroke="#9b8cff" stroke-width="1.5"/><g transform="rotate(-45 48 78)" fill="none" stroke="#9b8cff" stroke-width="1.6"><rect x="40" y="75.5" width="9" height="5" rx="2.5"/><rect x="47" y="75.5" width="9" height="5" rx="2.5"/></g><text x="48" y="94" font-size="7" font-weight="600" fill="#9b8cff" text-anchor="middle" font-family="sans-serif">LINK</text>');
+  const p3 = svg(card + '<rect x="20" y="109" width="56" height="26" rx="13" fill="none" stroke="#7c6af5" stroke-width="5" opacity=".3"/><rect class="pulse" x="20" y="109" width="56" height="26" rx="13" fill="#16151e" stroke="#9b8cff" stroke-width="1.5"/><rect x="27" y="115" width="42" height="14" rx="7" fill="#b9aeff"/><rect x="35" y="121" width="26" height="2" rx="1" fill="#534ab7"/>');
+  return `<div class="howto">
+  <div>${p1}<p><b>1</b> &#xB7; Tap the sticker icon</p></div>
+  <div>${p2}<p><b>2</b> &#xB7; Pick Link, paste</p></div>
+  <div>${p3}<p><b>3</b> &#xB7; Drop it in the glowing box</p></div>
+</div>`;
+}
+
 // ─── STORY CARD (1080x1920 image for Instagram / WhatsApp status) ────────────
 // Drawn on the phone with canvas: no server, no extra libraries.
 //   invite: an invitation (BE HONEST, or ROUND n), no signals
@@ -1565,7 +1595,8 @@ function showStoryOverlay(dataUrl, variant) {
 <div class="story-ov-inner">
   <p class="h2" style="text-align:center">Screenshot this</p>
   <img src="${dataUrl}" alt="Your story image" style="width:auto;max-width:100%;max-height:78vh">
-  <p class="small" style="text-align:center">1. Take a screenshot &#xB7; 2. Instagram &#x2192; Story &#x2192; pick it, crop &#xB7; 3. Link sticker &#x2192; paste (link copied)</p>
+  <p class="small" style="text-align:center">1. Take a screenshot &#xB7; 2. Instagram &#x2192; Story &#x2192; pick it, crop, add the Link sticker &#xB7; 3. Paste the link and drop the sticker in the glowing box (link copied)</p>
+  ${stickerHowTo()}
   <button class="btn btn-primary" data-ov="copy">Copy my link again</button>
   <button class="btn btn-ghost" data-ov="close">Close</button>
 </div>` : `
@@ -1574,9 +1605,10 @@ function showStoryOverlay(dataUrl, variant) {
   <img src="${dataUrl}" alt="Your story image">
   <ol class="story-steps">
     <li>Long-press the image and save it (or tap Download).</li>
-    <li>Post it to your Instagram Story.</li>
-    <li>Add the Link sticker and paste your link. We already copied it.</li>
+    <li>Post it to your Instagram Story and add the Link sticker.</li>
+    <li>Paste the link and drop the sticker in the glowing box. We already copied it.</li>
   </ol>
+  ${stickerHowTo()}
   <button class="btn btn-primary" data-ov="copy">Copy my link again</button>
   <a class="btn btn-secondary" data-ov="dl" href="${dataUrl}" download="tellmemore-story.png">Download image</a>
   <button class="btn btn-ghost" data-ov="close">Close</button>
