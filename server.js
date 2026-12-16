@@ -21,7 +21,7 @@ const { generateOgCard } = require('./og_generator.js');
 const {
   computeResult, getQuestionsForMode, SIGNALS,
   UNLOCK_THRESHOLDS, QUESTION_BANK_VERSION,
-  BANKS, agreement, statement,
+  BANKS, agreement, statement, questionById,
   coverageReport, credibilityTest
 } = require('./questions.js');
 
@@ -83,13 +83,18 @@ function validateAnswers(questions, raw){
   if(answered<MIN_ANSWERS)return {error:'Please answer at least 6 questions.',safe,answered};
   return {safe,answered};
 }
-// Current bank first. A page opened before the v5 deploy still sends a complete v4 set:
-// accept that too, stored as given; computeResult scores it with the v4 bank (bankOf).
+// Current bank first. A page opened before a bank change still sends a complete older set
+// (v5, or v4 before that): accept it too, stored as given; computeResult scores each set
+// with its own bank (bankOf), so an old answer never gets re-read through new wording.
 function validateAnyBank(questions, raw){
   const va=validateAnswers(questions, raw);
   if(!va.error)return va;
-  const old=validateAnswers(BANKS.v4, raw);
-  return old.error?va:old;
+  for(const v of ['v5','v4']){
+    if(!BANKS[v]||BANKS[v]===questions)continue;
+    const old=validateAnswers(BANKS[v], raw);
+    if(!old.error)return old;
+  }
+  return va;
 }
 
 // ── WHAT YOUR FRIENDS AGREE ON ───────────────────────────────────────────────
@@ -117,7 +122,7 @@ function agreeFor(profile){
   if(hiddenN>0)return {withdrawn:true,items:[]};
   const items=[];
   for(const it of snap.items){
-    const q=BANKS.v5.find(x=>x.id===it.q); const o=q&&q.options.find(x=>x.id===it.o);
+    const q=questionById(it.q); const o=q&&q.options.find(x=>x.id===it.o);
     if(q&&o)items.push({text:statement(q,o,profile.name)});
   }
   return {withdrawn:false,items};
@@ -373,7 +378,7 @@ function renderSharePage(profile, responseCount, src=null) {
   const countText = responseCount >= 3
     ? `<div class="count">${responseCount} ${responseCount===1?'person':'people'} already answered</div>`
     : '';
-  // Question 1 right on the page: each option opens the questions with q01 already answered.
+  // Question 1 right on the page: each option opens the questions with the first question already answered.
   // The server still validates the full answer set on submit.
   const srcQ = src ? `&src=${src}` : '';
   const q0 = getQuestionsForMode(normalizeMode(profile.mode))[0];
@@ -829,7 +834,9 @@ const server=http.createServer(async(req,res)=>{
       if(!profile)return err(res,'Profile not found.',404);
       // v4.2 P1: normalizeMode — old 'romance' profiles return as 'dating'
       profile.mode = normalizeMode(profile.mode);
-      const questions=getQuestionsForMode(profile.mode);
+      // Wording only: the signal weights stay on the server, so nobody can read off which
+      // answer pushes which label and steer a friend's result (board 5, trust & safety).
+      const questions=getQuestionsForMode(profile.mode).map(q=>({id:q.id,text:q.text,options:q.options.map(o=>({id:o.id,text:o.text}))}));
       return json(res,{profile,questions});
     }
 
