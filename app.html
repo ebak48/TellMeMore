@@ -1656,12 +1656,14 @@ function drawStoryCard(variant = 'result') {
     spaced('I THOUGHT I WAS', L, 440, 36, 800, rgba(a.ink, 0.85), 0.16);
     const s1 = fit(self, 116, 900, MAXW, 56), st1 = Math.round(s1 * 0.98);
     self.forEach((l, i) => text(l, L, 560 + i * st1, s1, 900, a.ink));
-    spaced('MY FRIENDS SEE', L, 900, 36, 800, rgba(b.ink, 0.85), 0.16);
+    // Board 5 round 3: a match reads as a match ("spot on"), not as a twist.
+    const same = r.selfRead.signal === r.primary.signal;
+    spaced(same ? 'AND MY FRIENDS AGREE' : 'MY FRIENDS SEE', L, 900, 36, 800, rgba(b.ink, 0.85), 0.16);
     const s2 = fit(prim, 150, 900, MAXW, 56), st2 = Math.round(s2 * 0.96);
     prim.forEach((l, i) => text(l, L, 900 + Math.round(s2 * 1.02) + i * st2, s2, 900, b.ink));
     const end = 900 + Math.round(s2 * 1.02) + (prim.length - 1) * st2;
     text(people(n), L, Math.min(end + 80, 1270), 40, 700, b.ink);
-    stickerZone('What do you see? Tap the link', b.ink);
+    stickerZone(same ? 'Do you see it too? Tap the link' : 'What do you see? Tap the link', b.ink);
     return c;
   }
 
