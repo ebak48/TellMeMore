@@ -1,11 +1,18 @@
 'use strict';
 // ─────────────────────────────────────────────────────────────────────────────
+// TellMeMore — Question Bank v6 (board 5, 2026-12-16)
+//   v6: the four abstract questions (q01 room, q02 stress, q03 after-time, q05 help) became
+//       everyday scenes with new ids (q13 party, q14 plans fall apart, q15 after an evening,
+//       q16 2am text); q07, q11 and q12 are unchanged and keep their ids. A changed question
+//       always gets a new id, so bankOf can tell banks apart from the stored ids alone.
 // TellMeMore — Question Bank v5 (board 4, 2026-12-15)
 //   v5: q08 (duplicate of q02) and q10 (duplicate of q01) replaced by q11 (group) and q12
 //       (disagreement); every option rewritten to be kind, distinct and a completion of its
 //       question; signal mapping re-balanced by simulation (kurul-4/sinyal-dengesi.md).
 //   Old answers keep scoring: each stored answer set is scored with the bank it was given
-//   in (BANKS.v4 or BANKS.v5, see bankOf). Nothing in the database is rewritten.
+//   in (BANKS.v4, BANKS.v5 or BANKS.v6, see bankOf). Nothing in the database is rewritten.
+//   v6 weights tuned by simulation (kurul-5/denge.md): every signal is primary in 7.0-10.1%
+//   of all 16,384 unanimous patterns (v5: 5.1-11.1%).
 // LOCKED DECISIONS APPLIED (2026-06-03):
 //   LD-06: 7 structured questions + 1 optional text field (was 11)
 //   LD-05: Unlock thresholds 1-2 / 3-4 / 5+ (was 1/3/8)
@@ -13,7 +20,7 @@
 //   Operating system: PRODUCT_DECISIONS.md governs all changes.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const QUESTION_BANK_VERSION = 'v5';
+const QUESTION_BANK_VERSION = 'v6';
 
 // ── SIGNAL SYSTEM v2 ──────────────────────────────────────────────────────────
 const SIGNALS = {
@@ -259,15 +266,76 @@ const QUESTIONS_V5 = [
   ]}
 ];
 
-const BANKS = { v4: QUESTIONS_V4, v5: QUESTIONS_V5 };
-const QUESTIONS = QUESTIONS_V5; // the bank new answers are given in
+// ── QUESTION BANK v6 (board 5) ────────────────────────────────────────────────
+// Same rules as v5, plus: a question is a scene a friend has actually been in (a party, plans
+// falling apart, the ride home after an evening, a 2am text), so the answer is a memory, not
+// an opinion. q07, q11 and q12 keep their v5 ids and wording; v6 may weigh their options
+// differently (tuned by simulation), which is safe because a v6 set is recognised by q13-q16
+// and scored with the v6 bank, a v5 set with the v5 bank. `join` is what goes between the
+// question and the option in a statement.
+const QUESTIONS_V6 = [
+  { id: 'q13', mode: 'both', weight: 1, join: ', ', text: 'When this person shows up at a party...', options: [
+    O('a', "Heads turn, even if they don't try",                { social_gravity: 3 }),
+    O('b', 'The energy goes up a level',                        { rare_energy: 2, social_gravity: 2 }),
+    O('c', 'People relax and get comfy',                        { calm_magnet: 3 }),
+    O('d', 'They find their favourite people and stay there',   { selective_depth: 2 })
+  ]},
+  { id: 'q14', mode: 'both', weight: 1, text: 'When plans fall apart at the last minute, this person...', options: [
+    O('a', 'Gets quieter and sharper',                          { dangerous_calm: 3, quiet_authority: 2 }),
+    O('b', 'Gets fired up, but stays in control',               { controlled_fire: 2 }),
+    O('c', 'Checks everyone else is okay first',                { protective_force: 2 }),
+    O('d', "Looks totally chill. You'd never guess",            { hard_to_read: 2 })
+  ]},
+  { id: 'q15', mode: 'both', weight: 1, text: 'After a whole evening with this person, you go home feeling...', options: [
+    O('a', 'Hyped. You keep replaying it',                      { rare_energy: 2, social_gravity: 1 }),
+    O('b', 'Seen, like they really got you',                    { emotional_radar: 3, raw_warmth: 2 }),
+    O('c', 'Calm, like the noise turned down',                  { calm_magnet: 2 }),
+    O('d', "Curious. You still haven't figured them out",       { hard_to_read: 3 })
+  ]},
+  { id: 'q16', mode: 'both', weight: 1, text: 'When a friend texts this person at 2am with a problem, they...', options: [
+    O('a', 'Call straight away',                                { protective_force: 2 }),
+    O('b', 'Quietly sort it out and never bring it up',         { soft_power: 3, calm_magnet: 1 }),
+    O('c', 'Knew something was off before the text',            { emotional_radar: 3 }),
+    O('d', 'Send the right words, then give space',             { selective_depth: 3, calm_magnet: 1 })
+  ]},
+  { id: 'q07', mode: 'both', weight: 1, text: 'This person lets people see...', options: [
+    O('a', 'All of it. What you see is what you get',          { raw_warmth: 3 }),
+    O('b', 'The real them, but only once they trust you',      { selective_depth: 2 }),
+    O('c', 'Only the calm part. The fire stays underneath',    { controlled_fire: 3, dangerous_calm: 2 }),
+    O('d', "A different side, depending on who they're with",  { hard_to_read: 3, social_gravity: 1 })
+  ]},
+  { id: 'q11', mode: 'both', weight: 1, text: 'In a group, this person is usually the one who...', options: [
+    O('a', 'Everyone asks before they decide',                 { quiet_authority: 3, social_gravity: 1 }),
+    O('b', 'Pulls people together and gets plans moving',      { social_gravity: 3, rare_energy: 1 }),
+    O('c', "Notices who's left out and brings them in",        { raw_warmth: 3 }),
+    O('d', 'Keeps things calm when it gets messy',             { calm_magnet: 2, soft_power: 2, protective_force: 1 })
+  ]},
+  { id: 'q12', mode: 'both', weight: 1, text: 'When this person disagrees with you, they...', options: [
+    O('a', 'Say it once, calmly, and it stays with you',       { quiet_authority: 3 }),
+    O('b', 'Say it with real fire, then let it go',            { controlled_fire: 3 }),
+    O('c', 'Ask questions until you change your own mind',     { soft_power: 3, emotional_radar: 1 }),
+    O('d', 'Keep it to themselves until it really matters',    { selective_depth: 2, dangerous_calm: 1 })
+  ]}
+];
 
-// Which bank a stored answer set belongs to. Every v5 set has q11 or q12 (a set needs 6 of 7
-// answers and v5 has two questions v4 never had), every v4 set has q08 or q10. Nothing else
-// is stored, so this is exact for every row written so far and needs no migration.
+const BANKS = { v4: QUESTIONS_V4, v5: QUESTIONS_V5, v6: QUESTIONS_V6 };
+const QUESTIONS = QUESTIONS_V6; // the bank new answers are given in
+// Banks whose every option is kind enough to quote back (v4 had options that were not).
+const KIND_BANKS = ['v6', 'v5'];
+function questionById(id) {
+  for (const b of KIND_BANKS) { const q = BANKS[b].find(x => x.id === id); if (q) return q; }
+  return null;
+}
+
+// Which bank a stored answer set belongs to, from its question ids alone (a set needs 6 of 7
+// answers): every v6 set has at least three of q13-q16; every v5 set has q11 or q12 and none
+// of q13-q16; every v4 set has q08 or q10. Exact for every row ever written; no migration.
+const V6_ONLY = new Set(['q13', 'q14', 'q15', 'q16']);
 const V5_ONLY = new Set(['q11', 'q12']);
 function bankOf(answers) {
-  for (const k of Object.keys(answers || {})) if (V5_ONLY.has(k)) return 'v5';
+  const ks = Object.keys(answers || {});
+  if (ks.some(k => V6_ONLY.has(k))) return 'v6';
+  if (ks.some(k => V5_ONLY.has(k))) return 'v5';
   return 'v4';
 }
 
@@ -294,8 +362,8 @@ function rangeFor(questions) {
   }
   return r;
 }
-const RANGES = { v4: rangeFor(QUESTIONS_V4), v5: rangeFor(QUESTIONS_V5) };
-const SIGNAL_RANGE = RANGES.v5;
+const RANGES = { v4: rangeFor(QUESTIONS_V4), v5: rangeFor(QUESTIONS_V5), v6: rangeFor(QUESTIONS_V6) };
+const SIGNAL_RANGE = RANGES.v6;
 
 function parseAnswers(row) {
   try { return typeof row.answers === 'string' ? JSON.parse(row.answers) : row.answers; }
@@ -330,7 +398,7 @@ function computeResult(responseRows) {
   }
 
   const nValid = responseRows.length || 1;
-  const single = banksSeen.size <= 1 ? RANGES[[...banksSeen][0] || 'v5'] : null;
+  const single = banksSeen.size <= 1 ? RANGES[[...banksSeen][0] || 'v6'] : null;
   const normalized = {};
   for (const k of keys) {
     let v = null;
@@ -394,20 +462,28 @@ function computeResult(responseRows) {
 
 // ── WHAT YOUR FRIENDS AGREE ON (board 4, feature 3) ──────────────────────────
 // From a fixed set of rows (the first 5 answers of a round, see server.js), the statements
-// that at least 3 of them AND a majority picked, as "question + option" sentences. Only v5
-// answers count (every v5 option is written to be kind; some v4 options were not). No counts
-// are returned, so "3 of 5" and "5 of 5" look the same. At most 3 statements.
+// that at least 3 of them AND a majority picked, as "question + option" sentences. Only v5 and
+// v6 answers count (every option there is written to be kind; some v4 options were not). No
+// counts are returned, so "3 of 5" and "5 of 5" look the same. At most 3 statements.
 const AGREE_MIN = 3;
+// Ties go to question order: the order of the bank most of these answers used, then the
+// other kind bank's remaining questions (so a v5-only round reads exactly as it did in v5).
+function agreeOrder(counts) {
+  const first = (counts.v5 || 0) > (counts.v6 || 0) ? 'v5' : 'v6';
+  const second = first === 'v6' ? 'v5' : 'v6';
+  return [...BANKS[first], ...BANKS[second].filter(q => !BANKS[first].some(x => x.id === q.id))];
+}
 function agreement(rows, name) {
-  const votes = new Map(); let n = 0;
+  const votes = new Map(); const counts = {}; let n = 0;
   for (const row of rows) {
     const a = parseAnswers(row);
-    if (!a || bankOf(a) !== 'v5') continue;
-    n++;
+    const b = a && bankOf(a);
+    if (!a || !KIND_BANKS.includes(b)) continue;
+    n++; counts[b] = (counts[b] || 0) + 1;
     for (const [qid, opt] of Object.entries(a)) votes.set(qid + ':' + opt, (votes.get(qid + ':' + opt) || 0) + 1);
   }
   const out = [];
-  QUESTIONS_V5.forEach((q, qi) => {
+  agreeOrder(counts).forEach((q, qi) => {
     for (const o of q.options) {
       const v = votes.get(q.id + ':' + o.id) || 0;
       if (v >= AGREE_MIN && v * 2 > n) out.push({ q: q.id, o: o.id, v, qi, text: statement(q, o, name) });
@@ -424,7 +500,7 @@ function statement(q, o, name) {
   const stem = q.text.replace(/\.\.\.$/, '').replace(/this person/i, m => (m[0] === 'T' && !name) ? capFirst(who) : who);
   let opt = o.text;
   if (!/^I\b/.test(opt)) opt = opt.charAt(0).toLowerCase() + opt.slice(1);
-  return `${stem} ${opt}.`.replace(/\s+/g, ' ');
+  return `${stem}${q.join || ' '}${opt}.`.replace(/\s+/g, ' ');
 }
 function capFirst(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
@@ -483,7 +559,7 @@ function credibilityTest() {
 
 module.exports = {
   QUESTIONS, SIGNALS, UNLOCK_THRESHOLDS, QUESTION_BANK_VERSION,
-  BANKS, bankOf, agreement, statement, SIGNAL_RANGE,
+  BANKS, bankOf, agreement, statement, questionById, SIGNAL_RANGE,
   getQuestionsForMode, computeResult, getTier, getNextThreshold,
   coverageReport, credibilityTest
 };
