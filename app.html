@@ -23,10 +23,13 @@
   --bg:#0f0f13;--s1:#16151e;--s2:#1e1c2a;
   --border:#2a2840;--border2:#3d3a5a;
   --accent:#7c6af5;--accent2:#9b8cff;
-  --text:#e8e6f0;--muted:#7a78a0;--dim:#75729b;
+  --text:#e8e6f0;--muted:#918eb8;--dim:#8a87b0; /* board 5: 5.3:1+ on every surface (was 3.7-4.6) */
   --btn:#6a57e0; /* primary button fill: white text 5.18:1 (accent stays for borders, glows, the mark) */
   --green:#4ade80;--red:#f87171;--gold:#fbbf24;
-  --radius:12px;--font:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+  --radius:12px;
+  /* board 5: sans for reading (questions, answers, results); mono only for small labels */
+  --font:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+  --mono:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
 }
 html{font-size:16px;-webkit-text-size-adjust:100%}
 body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;overflow-x:hidden}
@@ -40,14 +43,14 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:1
 .h2{font-size:1.1rem;font-weight:500;line-height:1.4}
 .body{font-size:.875rem;color:var(--muted);line-height:1.7}
 .small{font-size:.75rem;color:var(--dim);line-height:1.6}
-.label{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
+.label{font-family:var(--mono);font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
 .accent{color:var(--accent)}
 
 /* ── CARDS ── */
 .card{background:var(--s1);border:1px solid var(--border);border-radius:var(--radius);padding:1.25rem}
 
 /* ── BUTTONS ── */
-.btn{width:100%;padding:.875rem;border:none;border-radius:10px;font-family:var(--font);font-size:.9375rem;font-weight:500;cursor:pointer;transition:opacity .15s,transform .1s;letter-spacing:.02em;-webkit-tap-highlight-color:transparent}
+.btn{width:100%;min-height:52px;padding:.875rem;border:none;border-radius:12px;font-family:var(--font);font-size:1rem;font-weight:650;cursor:pointer;transition:opacity .15s,transform .1s;letter-spacing:.02em;-webkit-tap-highlight-color:transparent}
 .btn:active{transform:scale(.98)}
 .btn-primary{background:var(--btn);color:#fff}
 .btn-primary:hover{opacity:.88}
@@ -64,18 +67,26 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:1
 .input-label{font-size:.75rem;color:var(--muted)}
 
 /* ── OPTION CARDS (questions) ── */
-.option{width:100%;padding:1rem;background:var(--s1);border:1px solid var(--border);border-radius:10px;color:var(--text);font-family:var(--font);font-size:.875rem;line-height:1.5;cursor:pointer;text-align:left;transition:border-color .12s,background .12s;-webkit-tap-highlight-color:transparent;margin-bottom:.5rem}
+.option{width:100%;min-height:58px;padding:1rem 1.1rem;background:var(--s1);border:1.5px solid var(--border);border-radius:14px;color:var(--text);font-family:var(--font);font-size:1rem;font-weight:500;line-height:1.4;cursor:pointer;text-align:left;transition:border-color .12s,background .12s;-webkit-tap-highlight-color:transparent;margin-bottom:.5rem}
 .option:hover{border-color:var(--border2);background:var(--s2)}
-.option.selected{border-color:var(--accent);background:#7c6af510}
+.option.selected{border-color:var(--accent2);background:#7c6af533}
+.qtext{font-size:1.45rem;font-weight:750;line-height:1.25;letter-spacing:-.01em}
+.q-anim{animation:qin .22s ease-out}
+@keyframes qin{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.q-anim{animation:none}}
 .option:active{transform:scale(.99)}
 
 /* ── PROGRESS ── */
 .progress-bar{width:100%;height:2px;background:var(--s2);border-radius:2px;overflow:hidden}
+.segs{display:flex;gap:4px;width:100%}
+.segs i{flex:1;height:4px;border-radius:2px;background:var(--s2)}
+.segs i.done{background:var(--accent)}
+.segs i.now{background:var(--accent2)}
 .progress-fill{height:100%;background:var(--accent);transition:width .3s ease}
 .progress-row{display:flex;justify-content:space-between;align-items:center}
 
 /* ── BADGES ── */
-.badge{display:inline-flex;align-items:center;gap:.35rem;padding:.3rem .65rem;border-radius:6px;font-size:.7rem;letter-spacing:.05em}
+.badge{font-family:var(--mono);display:inline-flex;align-items:center;gap:.35rem;padding:.3rem .65rem;border-radius:6px;font-size:.7rem;letter-spacing:.05em}
 .badge-green{background:#4ade8015;color:var(--green);border:1px solid #4ade8030}
 .badge-accent{background:#7c6af515;color:var(--accent2);border:1px solid #7c6af530}
 .badge-muted{background:var(--s2);color:var(--muted);border:1px solid var(--border)}
@@ -110,7 +121,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:1
 @keyframes spin{to{transform:rotate(360deg)}}
 
 /* ── LOGO MARK ── */
-.logomark{font-size:1.4rem;color:var(--accent2);letter-spacing:-.02em;font-weight:500;display:flex;align-items:center;gap:.5rem}
+.logomark{font-family:var(--mono);font-size:1.4rem;color:var(--accent2);letter-spacing:-.02em;font-weight:500;display:flex;align-items:center;gap:.5rem}
 .logomark svg{flex-shrink:0}
 
 /* ── MODE CHOICE ── */
@@ -124,13 +135,13 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:1
 
 /* ── SHARE LINK BOX ── */
 .link-box{display:flex;align-items:center;gap:.75rem;padding:.875rem 1rem;background:var(--s2);border:1px solid var(--border);border-radius:10px}
-.link-text{flex:1;font-size:.8rem;color:var(--muted);word-break:break-all;line-height:1.4}
+.link-text{flex:1;font-family:var(--mono);font-size:.8rem;color:var(--muted);word-break:break-all;line-height:1.4}
 .link-copy{flex-shrink:0;padding:.5rem .875rem;background:var(--btn);color:#fff;border:none;border-radius:8px;font-family:var(--font);font-size:.75rem;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent}
 .link-copy.copied{background:var(--green);color:#000}
 
 /* ── RESULT CARD ── */
 .result-card{background:var(--s1);border:1px solid var(--border);border-radius:var(--radius);padding:1.25rem;margin-bottom:.75rem}
-.result-card-head{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin-bottom:.5rem}
+.result-card-head{font-family:var(--mono);font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin-bottom:.5rem}
 .result-card-body{font-size:.875rem;line-height:1.7;color:var(--text)}
 
 /* ── LOCKED RESULT CARD ── */
@@ -140,6 +151,19 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:1
 .signal-teaser{text-align:center;padding:2rem 1rem}
 .signal-teaser-name{font-size:2rem;font-weight:200;letter-spacing:.1em;color:var(--accent);opacity:.5;margin-bottom:.75rem}
 .signal-teaser-sub{font-size:.8rem;color:var(--dim);letter-spacing:.05em}
+
+/* ── RESULT HERO (board 5): the same colour and glyph as the story card ── */
+.hero{position:relative;overflow:hidden;border-radius:20px;padding:1.4rem 1.25rem 1.25rem;display:flex;flex-direction:column;gap:.4rem}
+.hero-big{position:absolute;right:-34px;top:-30px;opacity:.16;pointer-events:none}
+.hero-kicker{font-family:var(--mono);font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700;opacity:.9}
+.hero-label{font-size:2.3rem;font-weight:900;line-height:1;letter-spacing:-.015em;text-transform:uppercase;max-width:85%}
+.hero-sub{font-size:.85rem;font-weight:600;opacity:.88}
+.hero .btn{margin-top:.6rem;border:2px solid currentColor;background:transparent;color:inherit}
+.hero .also{display:flex;gap:1rem;flex-wrap:wrap;font-size:.8rem;font-weight:650;margin-top:.2rem}
+.hero .also span{display:inline-flex;align-items:center;gap:.35rem}
+.glyph-strip{display:flex;gap:6px;flex-wrap:wrap}
+.glyph-strip span{width:26px;height:26px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center}
+.sig-chip{display:inline-flex;align-items:center;gap:.5rem;padding:.55rem .9rem;border-radius:999px;font-weight:800;font-size:1.05rem;text-transform:uppercase;letter-spacing:.01em}
 
 /* ── TOAST ── */
 .toast{position:fixed;bottom:2rem;left:50%;transform:translateX(-50%);background:var(--s1);border:1px solid var(--border2);border-radius:8px;padding:.65rem 1.25rem;font-size:.8rem;color:var(--text);max-width:92vw;width:max-content;text-align:center;z-index:1001;opacity:0;transition:opacity .2s;pointer-events:none}
@@ -451,8 +475,10 @@ function renderLanding() {
     <div class="small">anonymous &#xB7; 7 taps &#xB7; 18+</div>
   </div>
   <div style="display:flex;flex-direction:column;gap:.75rem">
-    <p class="h1">Find out how<br>people actually see you.</p>
-    <p class="body">Share a link. Friends answer anonymously.<br>You unlock their honest perception of you.</p>
+    <p class="h1" style="font-size:2rem;font-weight:800;line-height:1.1">Find out how<br>people actually see you.</p>
+    <p class="body">Share a link. Friends answer 7 quick questions about you, anonymously. Once 5 have answered, you see how they read you.</p>
+    ${glyphStrip()}
+    <p class="small">12 ways people get seen. Which one are you?</p>
   </div>
   <div style="display:flex;flex-direction:column;gap:.625rem;width:100%">
     <button class="btn btn-primary" data-action="start-create">Get started</button>
@@ -656,18 +682,20 @@ function whatsappButton(style = '') {
 
 // Shared by the responder flow and the self-guess flow.
 function renderQuestionScreen(q, idx, total, sel, kicker, notice, extra = '') {
-  const pct = (idx / total * 100).toFixed(0);
+  // Board 5: one segment per question (no "0%" on the first screen), a way back, and a short
+  // slide-in so each tap visibly moves you on.
+  const segs = Array.from({ length: total }, (_, i) => `<i class="${i < idx ? 'done' : i === idx ? 'now' : ''}"></i>`).join('');
   return `
-<div class="screen" style="padding-bottom:1.5rem">
+<div class="screen q-anim" style="padding-bottom:1.5rem">
   <div>
-    <div class="progress-row" style="margin-bottom:.5rem">
+    <div class="progress-row" style="margin-bottom:.5rem;min-height:1.5rem">
+      ${idx > 0 ? `<button class="back-btn" data-action="q-back">&#8592; Back</button>` : '<span></span>'}
       <span class="small">${idx + 1} of ${total}</span>
-      <span class="small">${pct}%</span>
     </div>
-    <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+    <div class="segs progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${idx}">${segs}</div>
   </div>
   ${kicker ? `<p class="label" style="margin-top:.25rem">${kicker}</p>` : ''}
-  <p class="h2" style="margin-top:.5rem">${esc(q.text)}</p>
+  <p class="qtext" style="margin-top:.5rem">${esc(q.text)}</p>
   <div id="options-list">
     ${optionOrder(q).map(o => `
     <button class="option ${sel === o.id ? 'selected' : ''}" data-option="${esc(o.id)}" data-qid="${esc(q.id)}">
@@ -762,7 +790,7 @@ function renderRespondIntro() {
 </div>`;
   const name = esc(S.respondingTo.name);
   // LD-04: mode labels — 'dating' shows as 'dating perception', 'friends' shows as 'social perception'
-  const modeLabel = S.respondingTo.mode === 'dating' ? 'dating perception' : 'social perception';
+  const modeLabel = S.respondingTo.mode === 'dating' ? 'Anonymous \u00B7 dating' : 'Anonymous';
   const qCount = S.questions.length || 7;
   return `
 <div class="screen center" style="gap:1.5rem">
@@ -820,7 +848,7 @@ function renderRespondDone() {
   ${d.yourRead ? `
   <div class="result-card" style="text-align:center">
     <div class="result-card-head">What you see in ${who}</div>
-    <div class="signal-teaser-name">${esc(d.yourRead.label)}</div>
+    ${sigChip(d.yourRead)}
   </div>` : ''}
   ${d.count != null ? `<p class="body" style="text-align:center">You are answer #${d.count} for ${who}.${left ? ` ${left} more until their full result opens.` : ''}</p>` : ''}
   <p class="small" style="text-align:center">This read is only for you. It is not shared with ${S.respondingTo ? who : 'them'} or anyone else.</p>
@@ -850,6 +878,29 @@ function renderRespondDone() {
 
 // ── RESULTS ───────────────────────────────────────────────────────────────────
 // LD-05: 4 states: locked (0) / first_signals (1-2) / emerging (3-4) / unlocked (5+)
+// A signal as a coloured pill with its glyph (the colours of the story cards).
+function sigChip(sig) {
+  const st = styleOf(sig.signal);
+  return `<span class="sig-chip" style="background:${st.bg};color:${st.ink}">${glyphSvg(sig.signal, 22, st.ink)}${esc(sig.label)}</span>`;
+}
+
+// Board 5: the result first, in its own colour, with the share button right under it.
+function renderHero(r) {
+  const p = r.primary, st = styleOf(p.signal), n = r.responseCount;
+  const more = r.nextUnlock ? r.nextUnlock - n : 0;
+  const also = [r.secondary, r.tertiary].filter(Boolean);
+  return `
+  <div class="hero" style="background:${st.bg};color:${st.ink}">
+    <div class="hero-big">${glyphSvg(p.signal, 190, st.ink, rgba(st.ink, 0.5))}</div>
+    ${glyphSvg(p.signal, 44, st.ink)}
+    <div class="hero-kicker">Your friends see you as</div>
+    <div class="hero-label">${esc(p.label)}</div>
+    <div class="hero-sub">${n} ${n === 1 ? 'person' : 'people'} &#xB7; anonymous${r.tier === 'first_signals' && more > 0 ? ` &#xB7; ${more} more to see what it means` : ''}</div>
+    ${r.tier === 'unlocked' && also.length ? `<div class="also">${also.map(x => `<span>${glyphSvg(x.signal, 18, st.ink)}${esc(x.label)}</span>`).join('')}</div>` : ''}
+    <button class="btn" data-action="story-result">Post my result to Story</button>
+  </div>`;
+}
+
 function renderResultsLoading() {
   return `<div class="screen center"><div class="spinner"></div><p class="small" style="text-align:center;margin-top:.5rem">Loading your results...</p></div>`;
 }
@@ -905,14 +956,8 @@ function renderResults() {
     <p class="small" style="margin-top:.25rem">${n} response${n !== 1 ? 's' : ''} received</p>
   </div>
 
-  <!-- Unlock progress (LD-05) -->
-  <div class="card">
-    <div class="label" style="margin-bottom:.75rem">Unlock progress</div>
-    ${renderUnlockTiers(n)}
-    ${nextMessage
-      ? `<p class="small" style="margin-top:.75rem;text-align:center">${esc(nextMessage)}</p>`
-      : '<p class="small" style="margin-top:.75rem;text-align:center;color:var(--green)">&#x2714; Full result unlocked.</p>'}
-  </div>
+  ${tier !== 'locked' && r.primary ? renderHero(r) : ''}
+  ${gapCard}
 
   <!-- Share / re-share CTA -->
   <div class="card">
@@ -929,10 +974,17 @@ function renderResults() {
     ${whatsappButton('margin-top:.5rem')}
     <button class="btn btn-secondary" data-action="share-link" style="margin-top:.5rem">&#x2197; Share link</button>` : `
     <button class="btn btn-primary" data-action="share-link" style="margin-top:.75rem">&#x2197; Share for more responses</button>
-    ${r.primary ? `<button class="btn btn-secondary" data-action="story-result" style="margin-top:.5rem">Share as story image</button>` : ''}`}
+    ${tier !== 'unlocked' ? whatsappButton('margin-top:.5rem') : ''}`}
   </div>
 
-  ${gapCard}
+  <!-- Unlock progress (LD-05), below the share card: the next step comes first -->
+  <div class="card">
+    <div class="label" style="margin-bottom:.75rem">Unlock progress</div>
+    ${renderUnlockTiers(n)}
+    ${nextMessage
+      ? `<p class="small" style="margin-top:.75rem;text-align:center">${esc(nextMessage)}</p>`
+      : '<p class="small" style="margin-top:.75rem;text-align:center;color:var(--green)">&#x2714; Full result unlocked.</p>'}
+  </div>
 
   <!-- Tier: locked — no responses yet -->
   ${tier === 'locked' ? `
@@ -941,21 +993,13 @@ function renderResults() {
     <p class="small">Share your link above to get your first result.</p>
   </div>` : ''}
 
-  <!-- Tier: first_signals — 3 responses — show primary signal name as teaser -->
-  ${tier === 'first_signals' && r.primary ? `
-  <div class="result-card">
-    <div class="result-card-head">Something keeps showing up.</div>
-    <div class="signal-teaser">
-      <div class="signal-teaser-name">${esc(r.primary.label)}</div>
-      <div class="signal-teaser-sub">Get ${r.nextUnlock - n} more response${r.nextUnlock - n !== 1 ? 's' : ''} to reveal what this means.</div>
-    </div>
-  </div>` : ''}
+  <!-- Tier: first_signals: the hero above shows the label; the meaning waits -->
 
   <!-- Tier: emerging — 3-4 responses — show primary signal fully -->
   ${tier === 'emerging' && r.primary ? `
   <div class="result-card">
     <div class="result-card-head">Primary signal</div>
-    <div class="label" style="color:var(--accent);margin-bottom:.375rem">${esc(r.primary.label)}</div>
+    <div style="margin-bottom:.6rem">${sigChip(r.primary)}</div>
     <div class="result-card-body">${esc(r.primary.text)}</div>
     ${renderSignalBar(r.primary.score)}
   </div>
@@ -969,21 +1013,21 @@ function renderResults() {
   ${r.primary ? `
   <div class="result-card">
     <div class="result-card-head">Primary signal</div>
-    <div class="label" style="color:var(--accent);margin-bottom:.375rem">${esc(r.primary.label)}</div>
+    <div style="margin-bottom:.6rem">${sigChip(r.primary)}</div>
     <div class="result-card-body">${esc(r.primary.text)}</div>
     ${renderSignalBar(r.primary.score)}
   </div>` : ''}
   ${r.secondary ? `
   <div class="result-card">
     <div class="result-card-head">Secondary signal</div>
-    <div class="label" style="color:var(--accent);margin-bottom:.375rem">${esc(r.secondary.label)}</div>
+    <div style="margin-bottom:.6rem">${sigChip(r.secondary)}</div>
     <div class="result-card-body">${esc(r.secondary.text)}</div>
     ${renderSignalBar(r.secondary.score)}
   </div>` : ''}
   ${r.tertiary ? `
   <div class="result-card">
     <div class="result-card-head">Third signal</div>
-    <div class="label" style="color:var(--accent);margin-bottom:.375rem">${esc(r.tertiary.label)}</div>
+    <div style="margin-bottom:.6rem">${sigChip(r.tertiary)}</div>
     <div class="result-card-body">${esc(r.tertiary.text)}</div>
     ${renderSignalBar(r.tertiary.score)}
   </div>` : ''}
@@ -1231,6 +1275,13 @@ function handleClick(e) {
       S.screen = 'respond_questions'; render();
       break;
 
+    // Board 5: step back one question (answers are kept; the old pick shows as selected).
+    case 'q-back':
+      if (S.screen === 'create_self') S.selfIndex = Math.max(0, S.selfIndex - 1);
+      else S.qIndex = Math.max(0, S.qIndex - 1);
+      render();
+      break;
+
     // v4.2 P3: back from optional screen if <6 questions answered
     case 'go-back-questions':
       S.qIndex = Math.max(0, S.questions.length - 1);
@@ -1426,6 +1477,36 @@ function drawSignalGlyph(g, signal, cx, cy, o = {}) {
     default: rhombus(R); g.stroke();
   }
   g.restore();
+}
+
+// Same glyph as the story card, as inline SVG for the app screens: drawSignalGlyph is replayed
+// on a tiny path recorder, so the two can never drift apart.
+function glyphSvg(signal, size, ink, fill) {
+  const f = v => Math.round(v * 100) / 100;
+  let d = '', out = '';
+  const g = {
+    save() {}, restore() {},
+    beginPath() { d = ''; },
+    moveTo(x, y) { d += `M${f(x)} ${f(y)}`; },
+    lineTo(x, y) { d += (d ? 'L' : 'M') + `${f(x)} ${f(y)}`; },
+    closePath() { d += 'Z'; },
+    arc(x, y, r, a0, a1) {
+      const pt = a => `${f(x + r * Math.cos(a))} ${f(y + r * Math.sin(a))}`;
+      d += (d ? 'L' : 'M') + pt(a0);
+      if (a1 - a0 >= Math.PI * 2 - 1e-6) d += `A${f(r)} ${f(r)} 0 1 1 ${pt(a0 + Math.PI)}A${f(r)} ${f(r)} 0 1 1 ${pt(a0)}`;
+      else d += `A${f(r)} ${f(r)} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${pt(a1)}`;
+    },
+    fill() { out += `<path d="${d}" fill="${this.fillStyle}"/>`; },
+    stroke() { out += `<path d="${d}" fill="none" stroke="${this.strokeStyle}" stroke-width="${f(this.lineWidth)}" stroke-linejoin="round" stroke-linecap="round"/>`; }
+  };
+  const R0 = size * 0.36;
+  drawSignalGlyph(g, signal, size / 2, size / 2, { R: R0, stroke: ink, fill: fill || rgba(ink, 0.35), lw: Math.max(1.5, R0 * 0.16), glow: false });
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true" focusable="false">${out}</svg>`;
+}
+// The 12 glyphs as a row of colour tiles (landing, results): the set the story card shows.
+function glyphStrip(on) {
+  return `<div class="glyph-strip" aria-hidden="true">${SIGNAL_ORDER.map(k => { const st = SIGNAL_STYLE[k];
+    return `<span style="background:${st.bg};${on && on !== k ? 'opacity:.35' : ''}">${glyphSvg(k, 20, st.ink)}</span>`; }).join('')}</div>`;
 }
 
 // Short link for the card, only on our own domain: never a railway.app (or local) host,
