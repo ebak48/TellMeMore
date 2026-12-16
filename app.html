@@ -247,7 +247,6 @@ function hex(n) {
 function boot() {
   const path = location.pathname;
   // Owners may post a story card: load its art early (responders on /r/<slug> skip it).
-  if (!path.startsWith('/r/') || path === '/r/results') preloadStoryArt();
 
   if (path.startsWith('/r/')) {
     const slug = path.slice(3);
@@ -579,7 +578,7 @@ function renderCreateLink() {
 
   <div class="card" style="gap:.75rem;display:flex;flex-direction:column">
     <button class="btn btn-primary" data-action="story-invite">Post to your Instagram Story</button>
-    <p class="small" style="text-align:center;color:#b8b6d0">1. Tap above, pick Instagram &#x2192; Story &#xB7; 2. Add the Link sticker &#xB7; 3. Paste the link and drop the sticker in the glowing box. We already copied your link.</p>
+    <p class="small" style="text-align:center;color:#b8b6d0">1. Tap above, pick Instagram &#x2192; Story &#xB7; 2. Add the Link sticker &#xB7; 3. Paste the link and drop the sticker in the empty box. We already copied your link.</p>
     ${stickerHowTo()}
     <div class="label" style="margin-top:.25rem">Your share link</div>
     <div class="link-box">
@@ -1319,7 +1318,7 @@ function showConfirmStep() {
 }
 
 // ─── LINK-STICKER HOW-TO ─────────────────────────────────────────────────────
-// Three phones: tap the sticker icon, pick Link and paste, drop it in the glowing box.
+// Three phones: tap the sticker icon, pick Link and paste, drop it in the empty box.
 // Generic shapes only (no Instagram logo, glyph or gradient). The SVGs are decoration;
 // the HTML captions carry the meaning.
 function stickerHowTo() {
@@ -1334,7 +1333,7 @@ function stickerHowTo() {
   return `<div class="howto">
   <div>${p1}<p><b>1</b> &#xB7; Tap the sticker icon</p></div>
   <div>${p2}<p><b>2</b> &#xB7; Pick Link, paste</p></div>
-  <div>${p3}<p><b>3</b> &#xB7; Drop it in the glowing box</p></div>
+  <div>${p3}<p><b>3</b> &#xB7; Drop it in the empty box</p></div>
 </div>`;
 }
 
@@ -1344,30 +1343,8 @@ function stickerHowTo() {
 //   result: the primary signal friends see, with its glyph
 //   gap:    the owner's own guess next to the primary signal friends see
 // Never shows single answers or who gave them. Every count comes from the server.
-// Layout keeps everything inside Instagram's safe zone (y 250-1590). The glowing box at
-// y 1400-1530 is the home for the Link sticker; no URL is printed while the host is
-// railway.app (the sticker carries the link).
-
-// Optional brand art (/brand/story-bg.webp, jpg fallback). Loaded once, off the tap path.
-// While it is missing or still loading, cards draw the violet glow instead; when it
-// arrives, cards already drawn are redrawn with it.
-const STORY_ART = { img: null, ready: false, tried: false };
-function preloadStoryArt() {
-  if (STORY_ART.tried || typeof Image === 'undefined') return;
-  STORY_ART.tried = true;
-  const srcs = ['/brand/story-bg.webp', '/brand/story-bg.jpg'];
-  const tryNext = () => {
-    const src = srcs.shift(); if (!src) return;
-    const im = new Image();
-    im.onload = () => {
-      STORY_ART.img = im; STORY_ART.ready = true;
-      Object.keys(S.storyCache).forEach(v => { delete S.storyCache[v]; try { prepStory(v); } catch {} });
-    };
-    im.onerror = tryNext;
-    im.src = src;
-  };
-  tryNext();
-}
+// Board 5 "poster" direction: flat colour per signal, heavy type, glyph as the picture
+// (see SIGNAL_STYLE below). No background art: nothing to download in the in-app browser.
 
 // Answers needed for the first signal (server: UNLOCK_THRESHOLDS.first_signals).
 const UNLOCK_AT = 3;
@@ -1385,13 +1362,34 @@ function drawMark(g, cx, cy, r) {
   }
 }
 
-// Vector glyph per signal (180px box), matching the icons in questions.js.
-// Paths, not Unicode: Android fonts render some of these as emoji or tofu.
-function drawSignalGlyph(g, signal, cx, cy) {
-  const R = 84, FILL = 'rgba(124,106,245,0.35)';
+// Signal identity (board 5): one flat colour and one glyph per signal, like a collectable set.
+// bg = poster colour, ink = text on it (contrast >= 7:1, checked by test). Shared by the story cards, the results screen and the OG build (keep the
+// hex values in sync with scripts/build-og.py).
+const SIGNAL_STYLE = {
+  quiet_authority:  { bg: '#1e2a78', ink: '#f5f0e6' },
+  soft_power:       { bg: '#f2a7c3', ink: '#3a0b22' },
+  social_gravity:   { bg: '#ff8a3d', ink: '#260d00' },
+  controlled_fire:  { bg: '#9e0c24', ink: '#fff1e6' },
+  emotional_radar:  { bg: '#2fc2b5', ink: '#021a18' },
+  rare_energy:      { bg: '#ffd43b', ink: '#231c00' },
+  protective_force: { bg: '#175a39', ink: '#f2f7ec' },
+  calm_magnet:      { bg: '#9ccbff', ink: '#0b2545' },
+  hard_to_read:     { bg: '#2b2b36', ink: '#ece9f7' },
+  dangerous_calm:   { bg: '#0f3b45', ink: '#e6fbff' },
+  selective_depth:  { bg: '#5a2a82', ink: '#f6edff' },
+  raw_warmth:       { bg: '#ff7d6e', ink: '#280500' }
+};
+const BRAND_STYLE = { bg: '#5b47d6', ink: '#ffffff', pop: '#ffd43b' };
+const SIGNAL_ORDER = Object.keys(SIGNAL_STYLE);
+const styleOf = s => SIGNAL_STYLE[s] || BRAND_STYLE;
+
+// Vector glyph per signal, matching the icons in questions.js. Paths, not Unicode: Android
+// fonts render some of these as emoji or tofu. o: R (radius), stroke, fill, lw, glow.
+function drawSignalGlyph(g, signal, cx, cy, o = {}) {
+  const R = o.R || 84, FILL = o.fill || 'rgba(124,106,245,0.35)', lw = o.lw || Math.max(2, R * 0.07);
   g.save();
-  g.lineWidth = 6; g.lineJoin = 'round'; g.strokeStyle = '#9b8cff';
-  g.shadowBlur = 24; g.shadowColor = '#7c6af5';
+  g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round'; g.strokeStyle = o.stroke || '#9b8cff';
+  if (o.glow !== false && !o.stroke) { g.shadowBlur = 24; g.shadowColor = '#7c6af5'; }
   const rhombus = r => { g.beginPath(); g.moveTo(cx, cy - r); g.lineTo(cx + r, cy); g.lineTo(cx, cy + r); g.lineTo(cx - r, cy); g.closePath(); };
   const circle = r => { g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); };
   const star = inner => {
@@ -1417,8 +1415,8 @@ function drawSignalGlyph(g, signal, cx, cy) {
     case 'protective_force': tri(1); g.stroke(); break;
     case 'calm_magnet': tri(-1); g.stroke(); break;
     case 'hard_to_read':
-      g.fillStyle = '#9b8cff';
-      for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; g.beginPath(); g.arc(cx + R * Math.cos(a), cy + R * Math.sin(a), 6, 0, Math.PI * 2); g.fill(); }
+      g.fillStyle = o.stroke || '#9b8cff';
+      for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; g.beginPath(); g.arc(cx + R * Math.cos(a), cy + R * Math.sin(a), Math.max(1.5, R * 0.075), 0, Math.PI * 2); g.fill(); }
       break;
     case 'dangerous_calm':
       g.beginPath(); g.arc(cx, cy, R, Math.PI / 2, Math.PI * 1.5); g.closePath(); g.fillStyle = FILL; g.fill();
@@ -1439,6 +1437,17 @@ function storyShortLink() {
   return host + u.pathname.replace(/\/$/, '');
 }
 
+// "#rrggbb" + alpha -> rgba()
+function rgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+// ── STORY CARDS v3: "poster" (board 5) ───────────────────────────────────────
+// Flat colour per signal, heavy type, the signal's glyph as the picture. Built to survive
+// Instagram's recompression (no thin type, no fine gradients) and to read as one of a set of 12.
+// Safe zone: everything between y 250 and 1590. The empty pill at y 1400-1530 is the home
+// for the Link sticker; no URL is printed while the host is railway.app.
 function drawStoryCard(variant = 'result') {
   const r = S.result;
   if (variant === 'result' && !(r && r.primary)) return null;
@@ -1446,53 +1455,27 @@ function drawStoryCard(variant = 'result') {
   const c = document.createElement('canvas'); c.width = 1080; c.height = 1920;
   const g = c.getContext('2d');
   const font = (w, px, fam = STORY_SANS) => `${w} ${px}px ${fam}`;
-  const W = 1080, H = 1920, CX = 540;
+  const W = 1080, H = 1920, L = 96, MAXW = 888;
+  g.textBaseline = 'alphabetic';
 
-  // 1. fill, 2. art (or the glow when the art is missing), 3. legibility gradient
-  g.fillStyle = '#0f0f13'; g.fillRect(0, 0, W, H);
-  if (STORY_ART.ready && STORY_ART.img) {
-    g.globalAlpha = variant === 'invite' ? 0.55 : 0.35;
-    // The prism sits between the brand row and the kicker on the invite; on result and gap
-    // cards it is moved up out of the way so it never collides with the signal glyph.
-    const artY = variant === 'invite' ? 80 : -420;
-    try {
-      g.drawImage(STORY_ART.img, 0, artY, W, H);
-      // Stretch the art's first row over the gap the downward shift leaves, so there is no seam.
-      if (artY > 0) g.drawImage(STORY_ART.img, 0, 0, STORY_ART.img.width, 1, 0, 0, W, artY);
-    } catch {}
-    g.globalAlpha = 1;
-  } else {
-    const glow = g.createRadialGradient(540, 420, 0, 540, 420, 1000);
-    glow.addColorStop(0, 'rgba(124,106,245,0.40)'); glow.addColorStop(1, 'rgba(124,106,245,0)');
-    g.fillStyle = glow; g.fillRect(0, 0, W, H);
-  }
-  const fade = g.createLinearGradient(0, 900, 0, H);
-  fade.addColorStop(0, 'rgba(15,15,19,0)'); fade.addColorStop(1, 'rgba(15,15,19,0.92)');
-  g.fillStyle = fade; g.fillRect(0, 900, W, H - 900);
-  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-
-  // Text with letter-spacing, drawn per character (canvas letterSpacing is not in every Safari).
-  const spaced = (text, y, px, weight, color, em) => {
+  // Text helpers. Letter-spacing drawn per character (canvas letterSpacing is not in every Safari).
+  const text = (t, x, y, px, weight, color, align = 'left', fam) => {
+    g.font = font(weight, px, fam); g.fillStyle = color; g.textAlign = align; g.fillText(t, x, y);
+  };
+  const spaced = (t, x, y, px, weight, color, em, align = 'left') => {
     g.font = font(weight, px); g.fillStyle = color; g.textAlign = 'left';
-    const sp = px * em, chars = [...text];
+    const sp = px * em, chars = [...t];
     const total = chars.reduce((s, ch) => s + g.measureText(ch).width, 0) + sp * (chars.length - 1);
-    let x = CX - total / 2;
-    for (const ch of chars) { g.fillText(ch, x, y); x += g.measureText(ch).width + sp; }
-    g.textAlign = 'center';
+    let cx = align === 'center' ? x - total / 2 : x;
+    for (const ch of chars) { g.fillText(ch, cx, y); cx += g.measureText(ch).width + sp; }
+    return total;
   };
-  const line = (text, y, px, weight, color) => { g.font = font(weight, px); g.fillStyle = color; g.fillText(text, CX, y); };
-  // Brand row: mark + 16px + wordmark, centred as a group, baseline y 290.
-  const brand = () => {
-    g.font = font(500, 40, STORY_MONO);
-    const tw = g.measureText('TellMeMore').width, mw = 44, total = mw + 16 + tw, x0 = CX - total / 2;
-    drawMark(g, x0 + mw / 2, 290 - 14, mw / 2);
-    g.fillStyle = '#9b8cff'; g.textAlign = 'left'; g.fillText('TellMeMore', x0 + mw + 16, 290); g.textAlign = 'center';
-  };
-  // A label as up to two lines (balanced split), uppercase.
-  const labelLines = text => {
-    const words = String(text).toUpperCase().split(/\s+/).filter(Boolean);
+  // A label as up to two lines (balanced split), uppercase. Never changes the case of letters
+  // that have no plain uppercase (handled by toUpperCase in the label's own English).
+  const labelLines = t => {
+    const words = String(t).toUpperCase().split(/\s+/).filter(Boolean);
     if (words.length < 2) return words;
-    g.font = font(300, 100);
+    g.font = font(900, 100);
     let best = null;
     for (let i = 1; i < words.length; i++) {
       const ls = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
@@ -1501,81 +1484,140 @@ function drawStoryCard(variant = 'result') {
     }
     return best.ls;
   };
-  // Size that fits every line inside maxW (start size, shrinking by 4px).
-  const fit = (lines, start, weight, maxW = 960, min = 60) => {
+  const fit = (lines, start, weight, maxW = MAXW, min = 56) => {
     let size = start; g.font = font(weight, size);
     while (Math.max(...lines.map(l => g.measureText(l).width)) > maxW && size > min) { size -= 4; g.font = font(weight, size); }
     return size;
   };
-  // Sticker zone: an empty glowing box, no text inside.
-  const stickerZone = ask => {
-    line(ask, 1370, 44, 500, '#e8e6f0');
-    const x = 290, y = 1400, w = 500, h = 130, rad = 65;
+  const pill = (x, y, w, h, fill, stroke, lw = 4) => {
+    const rad = h / 2;
     g.beginPath();
     g.moveTo(x + rad, y); g.lineTo(x + w - rad, y); g.arc(x + w - rad, y + rad, rad, -Math.PI / 2, Math.PI / 2);
     g.lineTo(x + rad, y + h); g.arc(x + rad, y + rad, rad, Math.PI / 2, Math.PI * 1.5); g.closePath();
-    g.fillStyle = 'rgba(22,21,30,0.6)'; g.fill();
-    g.save(); g.lineWidth = 3; g.strokeStyle = 'rgba(155,140,255,0.7)'; g.shadowBlur = 32; g.shadowColor = '#7c6af5'; g.stroke(); g.restore();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.lineWidth = lw; g.strokeStyle = stroke; g.stroke(); }
+  };
+  // Brand row (top left) and the 18+ tag (top right), baseline y 300.
+  const brand = (ink, y = 300) => {
+    const r0 = 20, cx = L + r0, cy = y - 13, h = r0 * 0.08;
+    [[-1, -1, 1], [1, -1, 0.8], [-1, 1, 0.62], [1, 1, 0.45]].forEach(([sx, sy, a]) => {
+      g.fillStyle = rgba(ink, a); g.beginPath();
+      g.moveTo(cx + sx * h, cy + sy * h); g.lineTo(cx + sx * (r0 - h), cy + sy * h); g.lineTo(cx + sx * h, cy + sy * (r0 - h));
+      g.closePath(); g.fill();
+    });
+    text('TellMeMore', L + 2 * r0 + 16, y, 36, 600, ink, 'left', STORY_MONO);
+    g.font = font(800, 30); const tw = g.measureText('18+').width;
+    pill(W - L - tw - 40, y - 38, tw + 40, 52, null, rgba(ink, 0.85), 3);
+    text('18+', W - L - 20, y - 1, 30, 800, ink, 'right');
+  };
+  // Sticker home: an empty pill, no text inside, with the ask above it.
+  const stickerZone = (ask, ink) => {
+    text(ask, W / 2, 1362, 46, 800, ink, 'center');
+    pill(290, 1400, 500, 130, rgba(ink, 0.10), rgba(ink, 0.9), 5);
+    // A hand-drawn-style arrow into the pill: arrows next to a story link draw the tap.
+    g.save(); g.strokeStyle = ink; g.lineWidth = 7; g.lineCap = 'round'; g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(940, 1392); g.quadraticCurveTo(948, 1466, 828, 1466); g.stroke();
+    g.beginPath(); g.moveTo(852, 1442); g.lineTo(826, 1466); g.lineTo(852, 1490); g.stroke(); g.restore();
     const short = storyShortLink();
-    if (short) line(short, 1565, 30, 400, '#7a78a0');
+    if (short) text(short, W / 2, 1572, 30, 600, rgba(ink, 0.75), 'center');
   };
   const people = n => `${n} ${n === 1 ? 'person' : 'people'} · anonymous`;
-
-  brand();
+  // The set of 12: every glyph in one row, this one solid, the rest faint.
+  const glyphRow = (y, ink, on) => {
+    const step = MAXW / 12;
+    SIGNAL_ORDER.forEach((s, i) => {
+      const x = L + step * (i + 0.5), mine = s === on;
+      drawSignalGlyph(g, s, x, y, { R: mine ? 27 : 22, stroke: rgba(ink, mine ? 1 : 0.42), fill: rgba(ink, mine ? 0.9 : 0.15), lw: mine ? 5 : 3.5 });
+    });
+  };
 
   if (variant === 'invite') {
+    const st = BRAND_STYLE, ink = st.ink;
+    g.fillStyle = st.bg; g.fillRect(0, 0, W, H);
+    // Big faint mark as the picture, cropped by the right edge.
+    g.save(); g.globalAlpha = 0.10; drawMark(g, 900, 760, 520); g.restore();
+    brand(ink);
     const rnd = (r && r.round) || 1;
-    // Real progress from the server (1 or 2 answers so far): "1 ANSWERED · 2 TO GO". Never shown
-    // at 0, never invented. Otherwise ROUND n, or BE HONEST.
+    // Real progress from the server (1 or 2 answers so far). Never shown at 0, never invented.
     const got = r && r.tier === 'locked' && r.responseCount > 0 && r.responseCount < UNLOCK_AT ? r.responseCount : 0;
-    spaced(got ? `${got} ANSWERED · ${UNLOCK_AT - got} TO GO` : rnd > 1 ? `ROUND ${rnd}` : 'BE HONEST', 720, 38, 500, '#9b8cff', 0.3);
-    const size = fit(['HOW DO YOU', 'REALLY', 'SEE ME?'], 128, 300);
-    const step = Math.round(140 * size / 128);
-    line('HOW DO YOU', 850, size, 300, '#e8e6f0');
-    line('REALLY', 850 + step, size, 300, '#e8e6f0');
-    line('SEE ME?', 850 + 2 * step, size, 300, '#9b8cff');
-    line('Anonymous · 90 seconds · 18+', 1225, 40, 400, '#e8e6f0');
-    line('I never see who answered.', 1280, 34, 400, '#7a78a0');
-    stickerZone('Tap the link to answer');
+    const kick = got ? `${got} ANSWERED · ${UNLOCK_AT - got} TO GO` : rnd > 1 ? `ROUND ${rnd}` : 'BE HONEST';
+    if (got) {
+      g.font = font(800, 36); const kw = [...kick].reduce((s, ch) => s + g.measureText(ch).width, 0) + 36 * 0.12 * (kick.length - 1);
+      pill(L, 470, kw + 56, 72, st.pop, null);
+      spaced(kick, L + 28, 518, 36, 800, '#231c00', 0.12);
+    } else spaced(kick, L, 516, 38, 800, ink, 0.16);
+    const lines = ['HOW DO YOU', 'REALLY', 'SEE ME?'];
+    const size = fit(lines, 168, 900);
+    const step = Math.round(size * 0.96);
+    lines.forEach((l, i) => text(l, L, 670 + i * step, size, 900, i === 2 ? st.pop : ink));
+    const gy = Math.min(670 + 2 * step + 112, 1080);
+    glyphRow(gy, ink, null);
+    text('12 ways people get seen. Which one am I?', L, gy + 82, 40, 700, ink);
+    text('Anonymous · 90 seconds · 18+', L, 1236, 38, 600, ink);
+    text('I never see who answered.', L, 1288, 34, 500, rgba(ink, 0.85));
+    stickerZone('Tap the link to answer', ink);
     return c;
   }
 
   const n = r.responseCount;
   if (variant === 'gap') {
+    const a = styleOf(r.selfRead.signal), b = styleOf(r.primary.signal);
+    // Two colour fields, split on a slant: what I thought (top), what my friends see (bottom).
+    g.fillStyle = b.bg; g.fillRect(0, 0, W, H);
+    g.fillStyle = a.bg; g.beginPath(); g.moveTo(0, 0); g.lineTo(W, 0); g.lineTo(W, 700); g.lineTo(0, 800); g.closePath(); g.fill();
+    if (r.selfRead.signal === r.primary.signal) { g.fillStyle = rgba(a.ink, 0.6); g.beginPath(); g.moveTo(0, 797); g.lineTo(W, 697); g.lineTo(W, 703); g.lineTo(0, 803); g.closePath(); g.fill(); }
+    g.save(); g.beginPath(); g.moveTo(0, 0); g.lineTo(W, 0); g.lineTo(W, 700); g.lineTo(0, 800); g.closePath(); g.clip();
+    drawSignalGlyph(g, r.selfRead.signal, 900, 470, { R: 260, stroke: rgba(a.ink, 0.12), fill: rgba(a.ink, 0.06), lw: 22 });
+    g.restore();
+    drawSignalGlyph(g, r.primary.signal, 880, 1080, { R: 300, stroke: rgba(b.ink, 0.12), fill: rgba(b.ink, 0.06), lw: 24 });
+    brand(a.ink);
     const self = labelLines(r.selfRead.label), prim = labelLines(r.primary.label);
-    let k = 1, s1, s2, end;
-    // Shrink both labels by 10% steps (down to 84px) if the block would cross y 1320.
-    for (;;) {
-      s1 = fit(self, Math.round(108 * k), 300, 960, 40); s2 = fit(prim, Math.round(124 * k), 300, 960, 40);
-      const e1 = 590 + (self.length - 1) * Math.round(s1 * 125 / 108);
-      const p0 = e1 + 170 + 130;
-      end = p0 + (prim.length - 1) * Math.round(s2 * 140 / 124) + 75;
-      if (end <= 1320 || Math.min(s1, s2) <= 84) break;
-      k *= 0.9;
-    }
-    spaced('I THOUGHT I WAS', 470, 38, 500, '#7a78a0', 0.3);
-    const st1 = Math.round(s1 * 125 / 108);
-    self.forEach((l, i) => line(l, 590 + i * st1, s1, 300, '#b8b6d0'));
-    const e1 = 590 + (self.length - 1) * st1;
-    g.fillStyle = '#3d3a5a'; g.fillRect(CX - 60, e1 + 70 - 1, 120, 2);
-    spaced('MY FRIENDS SEE', e1 + 170, 38, 500, '#9b8cff', 0.3);
-    const st2 = Math.round(s2 * 140 / 124), p0 = e1 + 170 + 130;
-    prim.forEach((l, i) => line(l, p0 + i * st2, s2, 300, '#e8e6f0'));
-    line(people(n), p0 + (prim.length - 1) * st2 + 75, 38, 400, '#9b8cff');
-    stickerZone('What do you see? Tap the link');
+    spaced('I THOUGHT I WAS', L, 440, 36, 800, rgba(a.ink, 0.85), 0.16);
+    const s1 = fit(self, 116, 900, MAXW, 56), st1 = Math.round(s1 * 0.98);
+    self.forEach((l, i) => text(l, L, 560 + i * st1, s1, 900, a.ink));
+    spaced('MY FRIENDS SEE', L, 900, 36, 800, rgba(b.ink, 0.85), 0.16);
+    const s2 = fit(prim, 150, 900, MAXW, 56), st2 = Math.round(s2 * 0.96);
+    prim.forEach((l, i) => text(l, L, 900 + Math.round(s2 * 1.02) + i * st2, s2, 900, b.ink));
+    const end = 900 + Math.round(s2 * 1.02) + (prim.length - 1) * st2;
+    text(people(n), L, Math.min(end + 80, 1270), 40, 700, b.ink);
+    stickerZone('What do you see? Tap the link', b.ink);
     return c;
   }
 
-  drawSignalGlyph(g, r.primary.signal, CX, 520);
-  spaced('PEOPLE SEE ME AS', 730, 38, 500, '#9b8cff', 0.3);
-  const lab = labelLines(r.primary.label);
-  const size = fit(lab, 140, 300);
-  const step = Math.round(150 * size / 140);
-  lab.forEach((l, i) => line(l, 870 + i * step, size, 300, '#e8e6f0'));
-  line(people(n), 870 + (lab.length - 1) * step + 80, 38, 400, '#9b8cff');
-  stickerZone('Do you agree? Tap the link');
+  // result
+  const p = r.primary, st = styleOf(p.signal), ink = st.ink;
+  g.fillStyle = st.bg; g.fillRect(0, 0, W, H);
+  drawSignalGlyph(g, p.signal, 860, 700, { R: 430, stroke: rgba(ink, 0.11), fill: rgba(ink, 0.05), lw: 30 });
+  brand(ink);
+  drawSignalGlyph(g, p.signal, L + 70, 470, { R: 66, stroke: ink, fill: rgba(ink, 0.9), lw: 9 });
+  spaced('MY FRIENDS SEE ME AS', L, 640, 38, 800, rgba(ink, 0.85), 0.14);
+  const lab = labelLines(p.label);
+  const size = fit(lab, 176, 900);
+  const step = Math.round(size * 0.96);
+  lab.forEach((l, i) => text(l, L, 640 + Math.round(size * 1.04) + i * step, size, 900, ink));
+  let y = 640 + Math.round(size * 1.04) + (lab.length - 1) * step + 84;
+  text(people(n), L, y, 40, 700, ink);
+  // Also seen as: the 2nd and 3rd signals, only when the full result is unlocked and friends
+  // see them above average (the server sends them only then).
+  const also = [r.secondary, r.tertiary].filter(x => x && x.label);
+  g.font = font(700, 38);
+  while (also.length && 118 + also.reduce((w, a) => w + 92 + g.measureText(a.label).width, 0) - 40 > MAXW) also.pop();
+  if (also.length) {
+    y += 86;
+    spaced('ALSO', L, y, 30, 800, rgba(ink, 0.75), 0.16);
+    let x = L + 118;
+    for (const a of also) {
+      drawSignalGlyph(g, a.signal, x + 20, y - 12, { R: 20, stroke: ink, fill: rgba(ink, 0.25), lw: 4 });
+      g.font = font(700, 38); const tw = g.measureText(a.label).width;
+      text(a.label, x + 52, y, 38, 700, ink); x += 52 + tw + 40;
+    }
+  }
+  glyphRow(1218, ink, p.signal);
+  text('1 of 12 ways people get seen', L, 1290, 32, 600, rgba(ink, 0.8));
+  stickerZone('Do you agree? Your answer counts.', ink);
   return c;
 }
+
 
 // Draw the image ahead of the tap, so the tap goes straight to the share sheet.
 function prepStory(v) {
@@ -1591,7 +1633,6 @@ function scheduleStoryPrep() {
       : [S.result.primary ? 'result' : null, (S.result.selfRead && S.result.primary) ? 'gap' : null].filter(Boolean))
     : [];
   if (!vs.length) return;
-  preloadStoryArt();
   setTimeout(() => { vs.forEach(v => { try { prepStory(v); } catch {} }); }, 300);
 }
 
@@ -1650,7 +1691,7 @@ function showStoryOverlay(dataUrl, variant) {
 <div class="story-ov-inner">
   <p class="h2" style="text-align:center">Screenshot this</p>
   <img src="${dataUrl}" alt="Your story image" style="width:auto;max-width:100%;max-height:78vh">
-  <p class="small" style="text-align:center;color:#b8b6d0">1. Take a screenshot &#xB7; 2. Instagram &#x2192; Story &#x2192; pick it, crop, add the Link sticker &#xB7; 3. Paste the link and drop the sticker in the glowing box (link copied)</p>
+  <p class="small" style="text-align:center;color:#b8b6d0">1. Take a screenshot &#xB7; 2. Instagram &#x2192; Story &#x2192; pick it, crop, add the Link sticker &#xB7; 3. Paste the link and drop the sticker in the empty box (link copied)</p>
   ${stickerHowTo()}
   <button class="btn btn-primary" data-ov="copy">Copy my link again</button>
   <button class="btn btn-ghost" data-ov="close">Close</button>
@@ -1661,7 +1702,7 @@ function showStoryOverlay(dataUrl, variant) {
   <ol class="story-steps">
     <li>Long-press the image and save it (or tap Download).</li>
     <li>Post it to your Instagram Story and add the Link sticker.</li>
-    <li>Paste the link and drop the sticker in the glowing box. We already copied it.</li>
+    <li>Paste the link and drop the sticker in the empty box. We already copied it.</li>
   </ol>
   ${stickerHowTo()}
   <button class="btn btn-primary" data-ov="copy">Copy my link again</button>
