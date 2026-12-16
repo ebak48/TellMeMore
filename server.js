@@ -29,6 +29,8 @@ const PORT       = parseInt(process.env.PORT || '3000', 10);
 const BASE_URL   = (process.env.BASE_URL || 'https://tellmemore-production.up.railway.app').replace(/\/$/, '');
 const ADMIN_PASS = process.env.ADMIN_PASS || null; // no default: /admin stays closed until ADMIN_PASS is set
 const APP_HTML   = path.join(__dirname, 'app.html');
+const MAIL_DOMAIN = process.env.MAIL_DOMAIN || 'tellmemore.live';
+const PRIVACY_EMAIL = `privacy@${MAIL_DOMAIN}`;
 const IP_SALT    = process.env.IP_SALT || crypto.randomBytes(16).toString('hex');
 
 let db;
@@ -179,7 +181,7 @@ function validateSession(t){
 // ── EMAIL (Resend or alpha log) ───────────────────────────────────────────────
 async function sendMagicEmail(email, magicUrl) {
   if(!process.env.RESEND_API_KEY){ console.log(`[AUTH] Magic link → ${email}: ${magicUrl}`); return false; }
-  const body=JSON.stringify({from:'TellMeMore <noreply@tellmemore.app>',to:[email],
+  const body=JSON.stringify({from:`TellMeMore <noreply@${MAIL_DOMAIN}>`,to:[email],
     subject:'Your TellMeMore results link',
     html:`<p style="font-family:monospace">Click to return to your results:</p>
           <a href="${magicUrl}" style="font-family:monospace">${magicUrl}</a>
@@ -203,7 +205,7 @@ function sendEmail(to, subject, html){
     if(links.length)console.log(`[MAIL-LINKS] → ${to} | ${subject} | ${links.join(' ')}`);
     return Promise.resolve(false);
   }
-  const body=JSON.stringify({from:'TellMeMore <noreply@tellmemore.app>',to:[to],subject,html});
+  const body=JSON.stringify({from:`TellMeMore <noreply@${MAIL_DOMAIN}>`,to:[to],subject,html});
   return new Promise(resolve=>{
     const req=https.request({hostname:'api.resend.com',path:'/emails',method:'POST',
       headers:{'Authorization':`Bearer ${process.env.RESEND_API_KEY}`,'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)}
@@ -446,7 +448,7 @@ ${ICON_TAGS}
 <h1>Privacy Policy</h1>
 <p>Last updated: ${new Date().toLocaleDateString('en-GB',{year:'numeric',month:'long',day:'numeric'})}</p>
 <h2>Who is responsible</h2>
-<p>TellMeMore is an early test run by its founder. Contact for any privacy request: <a href="mailto:privacy@tellmemore.app">privacy@tellmemore.app</a>. We answer within 30 days.</p>
+<p>TellMeMore is an early test run by its founder. Contact for any privacy request: <a href="mailto:${PRIVACY_EMAIL}">${PRIVACY_EMAIL}</a>. We answer within 30 days.</p>
 <h2>What we collect</h2>
 <ul>
 <li>Profile owner: email (to send your login link), first name, chosen mode (social / dating), birth year (only to confirm you are 18 or over)</li>
@@ -466,7 +468,7 @@ ${ICON_TAGS}
 <h2>Age requirement</h2>
 <p>TellMeMore is for people aged 18 and over, both owners and responders.</p>
 <h2>Your rights</h2>
-<p>Owners can delete their profile and every response to it at any time from the results screen; this is permanent. Anyone, including a person a profile is about, can ask for access, correction or deletion at <a href="mailto:privacy@tellmemore.app">privacy@tellmemore.app</a>.</p>
+<p>Owners can delete their profile and every response to it at any time from the results screen; this is permanent. Anyone, including a person a profile is about, can ask for access, correction or deletion at <a href="mailto:${PRIVACY_EMAIL}">${PRIVACY_EMAIL}</a>.</p>
 </body></html>`;
 }
 
@@ -479,7 +481,7 @@ ${ICON_TAGS}
 <a class="back" href="/">&larr; Back</a>
 <h1>Terms of Use</h1>
 <h2>Eligibility</h2><p>You must be at least 18 years old to create a profile or answer questions.</p>
-<h2>Your own profile only</h2><p>Create a profile only about yourself. Profiles about another person will be removed. To report one, email privacy@tellmemore.app with the link.</p>
+<h2>Your own profile only</h2><p>Create a profile only about yourself. Profiles about another person will be removed. To report one, email ${PRIVACY_EMAIL} with the link.</p>
 <h2>Acceptable use</h2><p>Do not use TellMeMore to harass, target, or harm others. Profiles created to gather coordinated negative responses about a specific person violate these terms and will be removed.</p>
 <h2>Anonymity and responses</h2><p>Responses are submitted without identity. Profile owners see aggregated signals from at least 3 responses in the same round, never individual answers. Owners can hide any response from their result.</p>
 <h2>No guaranteed accuracy</h2><p>Results represent the aggregated perception of respondents, not objective fact or psychological assessment. TellMeMore is not a clinical tool.</p>
